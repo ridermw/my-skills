@@ -161,7 +161,8 @@ class SkillAuditTests(unittest.TestCase):
             self.log(self.home / "session-state", f"load-{number}", [self.use("pushy", 1)])
         self.assertEqual(self.audit("--grace", "0")["idle"]["verdict"], "unused")
         self.assertIn("TEST", self.report)
-        self.log(self.scout, "resumed", [self.prompt("No skills.", day) for day in range(14, 0, -1)])
+        self.log(self.scout, "resumed", [{**self.prompt("No skills.", day), "data": {
+            "content": "No skills.", "timestamp": f"{dt.date.today()}T12:00:00Z"}} for day in range(14, 0, -1)])
         self.assertEqual(self.audit("--grace", "0")["idle"]["verdict"], "unproven")
         self.assertIn("Scout: 1 session logs", self.report)
         self.assertIn("STOP: Scout", self.report)

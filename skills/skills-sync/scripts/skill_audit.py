@@ -159,6 +159,17 @@ def load_usage(args, known, aliases):
     return usage, evidence
 
 
+def event_days(line):
+    """The day of one event. A line cut short may only yield candidates; too many is the safe mistake."""
+    days = set(TIMESTAMP.findall(line))
+    if len(days) > 1:  # the event also quotes other dates
+        try:
+            days = {json.loads(line)["timestamp"][:10]}
+        except MALFORMED:
+            pass
+    return days
+
+
 def read_log(log, host, known, aliases, usage, evidence):
     """Add one session, which may have been resumed on many days, to the evidence."""
     seen, repository, days, listed = evidence["hosts"][host], None, set(), False
@@ -169,8 +180,7 @@ def read_log(log, host, known, aliases, usage, evidence):
         return
     with lines:
         for line in lines:
-            # Any event shows that the app was in use, even one that is cut short. It may quote older dates.
-            days.add(max(TIMESTAMP.findall(line), default=None))
+            days |= event_days(line)  # any event shows that the app was in use
             if not ('"skill.' in line or "m_get_skill" in line or '"system.message"' in line):
                 continue
             try:
@@ -193,7 +203,6 @@ def read_log(log, host, known, aliases, usage, evidence):
                     entry["chars"] += load["chars"]
                     entry["last"] = max(entry["last"], day)
                     entry["repos"][repository] += 1
-    days.discard(None)
     seen["sessions"] += bool(days)
     seen["days"] |= days
     seen["listings"] += listed
