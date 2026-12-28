@@ -198,6 +198,10 @@ class SkillAuditTests(unittest.TestCase):
         self.assertEqual((rows["alpha:plan"]["verdict"], rows["beta:plan"]["verdict"]), ("unused", "unproven"))
         self.describe("plan")  # either plugin's
         self.assertEqual(self.audit("--grace", "0")["beta:plan"]["verdict"], "unproven")
+        self.skill("solo")
+        self.describe("removed-plugin:solo")  # another skill, no longer installed
+        self.assertEqual(self.audit("--grace", "0")["solo"]["verdict"], "unproven")
+        self.inventory.pop()
         self.log(self.home / "session-state", "one", [self.use("plan", 1)])
         self.assertEqual({row["verdict"] for row in self.audit("--grace", "0").values()}, {"active"})
 
@@ -356,6 +360,9 @@ class SkillAuditTests(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertIn(expected, result.stdout + result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
+                relative = self.run_script("--home", self.home.name, "audit", "--scout-sessions", str(self.scout),
+                                           patch=f"{path}\nos.chdir({str(self.root)!r})")
+                self.assertEqual((relative.returncode, relative.stdout), (code, result.stdout), relative.stderr)
 
     def test_kept_and_built_in_skills_are_never_offered(self):
         self.skill("incident")

@@ -66,6 +66,8 @@ Limits on the evidence:
 
 - Copilot CLI lists some skills by name only and hides the rest. The audit counts a day toward a
   skill only if a log from that day shows its description.
+- Logs give a skill's name, not where it came from. A skill that replaced another of the same name
+  inherits its record.
 - Few Scout sessions load any skill, so "58 days in Scout" is weaker evidence than it sounds.
 - Logs cover this machine only, and miss a skill whose script was run directly. The audit finds
   references by name in skills' own Markdown files, not in scripts or in the user's instructions.

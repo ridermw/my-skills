@@ -63,7 +63,7 @@ def load_inventory(home, saved):
     try:
         result = subprocess.run(  # from a neutral folder: run elsewhere, it lists personal skills as project ones
             ["copilot", "skill", "list", "--json"], cwd=tempfile.gettempdir(), text=True, check=True,
-            env={**os.environ, "COPILOT_HOME": str(home)}, capture_output=True, timeout=120)
+            env={**os.environ, "COPILOT_HOME": str(home.absolute())}, capture_output=True, timeout=120)
         skills = json.loads(result.stdout)
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         sys.exit(f"`copilot skill list --json` gave no usable answer: {error}")
@@ -109,13 +109,8 @@ def exact_names(name, known, aliases):
 
 def described_name(name, known, aliases):
     """The one installed skill that a description is about, or None: a wrong guess could offer a skill."""
-    name = name.strip().lower()
-    exact = exact_names(name, known, aliases)
-    if exact:
-        return exact.pop() if len(exact) == 1 else None
-    found = known.get(bare(name), [])
-    # One side may leave the plugin out, but two different plugins are two different skills.
-    return found[0] if len(found) == 1 and not (":" in name and ":" in found[0]) else None
+    exact = exact_names(name.strip().lower(), known, aliases)
+    return exact.pop() if len(exact) == 1 else None
 
 
 def loaded_names(name, known, aliases):
