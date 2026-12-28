@@ -27,7 +27,7 @@ If you will prune as well, run the audit first, so that you compare the same ski
 ## Prune
 
 1. Run `python3 <this skill's folder>/scripts/skill_audit.py audit`. It is read-only. If it prints
-   STOP or Incomplete, tell the user first: some use may be missing from the evidence.
+   STOP or Incomplete, tell the user first: some of the evidence is missing.
 2. Give the user a short list to approve, using the table below. Lead with what they gain, and in
    which app: Scout sends every description in every session, while Copilot CLI has a fixed limit.
 3. Act only on what they approve: the skill, the action and, for a copy into a repo, the exact path.

@@ -235,18 +235,37 @@ def installed_days(directory, today):
     return (today - dt.date.fromtimestamp(created)).days
 
 
-def references(skill, names, aliases):
-    """Bare names of the skills that this skill's documents mention, itself included, erring towards too many."""
-    mentioned = set()
-    for document in skill_directory(skill).rglob("*.md"):
-        try:
-            text = document.read_text(errors="replace")
-        except OSError:
+def documents(directory, unreadable):
+    """Yield the text of a skill's Markdown files, following links; add to `unreadable` what is there but closed."""
+    def note(error):
+        if not isinstance(error, FileNotFoundError):  # what is missing tells an agent nothing either
+            unreadable.append(f"{error.filename} ({error.strerror})")
+
+    seen = set()
+    for folder, folders, files in os.walk(directory, followlinks=True, onerror=note):
+        real = os.path.realpath(folder)
+        if real in seen:  # links can form a loop
+            folders.clear()
             continue
+        seen.add(real)
+        for name in files:
+            if name.lower().endswith(".md"):
+                try:
+                    yield Path(folder, name).read_text(errors="replace")
+                except OSError as error:
+                    note(error)
+
+
+def references(skill, names, aliases):
+    """Bare names of the skills that this skill's documents mention, itself included, erring towards too many.
+
+    Also returns the documents that could not be read."""
+    mentioned, unreadable = set(), []
+    for text in documents(skill_directory(skill), unreadable):
         # "loop" counts only when marked as a skill; a name like "test-driven-development" always does.
         mentioned |= {bare(name) for before, name, after in MENTION.findall(DECORATION.sub(" ", text))
                       if before or after or re.search("[:.-]", name)}
-    return {bare(full) for name in mentioned for full in (name, *aliases.get(name, ()))} & names
+    return {bare(full) for name in mentioned for full in (name, *aliases.get(name, ()))} & names, unreadable
 
 
 def classify(skills, usage, silent, kept, args, today):
@@ -282,7 +301,7 @@ def classify(skills, usage, silent, kept, args, today):
             "chars_loaded": used["chars"], "last_used": used["last"] or None,
             "repos": [repo for repo, _ in used["repos"].most_common(3)],
             "needed_by": [], "named_by": [],  # mentioned by skills worth keeping, and by others
-            "notes": [],
+            "unreadable": [], "notes": [],
         })
     mark_references(skills, rows)
     mark_copies(rows, args)
@@ -297,8 +316,10 @@ def mark_references(skills, rows):
         by_name[bare(row["name"])].append(row)
     aliases = scout_names(skills)
     # Compare rows, not names: another plugin's skill of the same name is not this skill.
-    refers_to = {id(row): [other for name in sorted(references(skill, by_name.keys(), aliases))
-                           for other in by_name[name] if other is not row] for skill, row in pairs}
+    refers_to = {}
+    for skill, row in pairs:
+        found, row["unreadable"] = references(skill, by_name.keys(), aliases)
+        refers_to[id(row)] = [other for name in sorted(found) for other in by_name[name] if other is not row]
     queue = [row for _, row in pairs if row["verdict"] in TRUSTED]
     for row in queue:  # grows as each needed skill brings in its own references
         for other in refers_to[id(row)]:
@@ -307,10 +328,18 @@ def mark_references(skills, rows):
                     other["verdict"] = "protected"
                     queue.append(other)
                 other["needed_by"].append(row["name"])
+    unclear = bool(half_read(rows))
     for _, row in pairs:
         if row["verdict"] not in (*TRUSTED, "protected"):
+            if unclear:  # any of these may be needed
+                row["verdict"] = "unproven"
             for other in refers_to[id(row)]:
                 other["named_by"].append(row["name"])
+
+
+def half_read(rows):
+    """Skills worth keeping, or needed by one, whose documents could not all be read."""
+    return [row for row in rows if row["unreadable"] and row["verdict"] in (*TRUSTED, "protected")]
 
 
 def personal_folders(args):
@@ -356,6 +385,9 @@ def report(rows, problems, evidence, silent, kept, args, cutoff):
         print(f"STOP: {host} was in use but logged no skill load in {args.days} days. Either skills are not used "
               "there or its log\nformat has changed. The logs suggest nothing until you know which."
               + (" If they are not used, add --scout-sessions none." if host == SCOUT else ""))
+    for row in half_read(rows):
+        print(f"STOP: {row['name']} is worth keeping, but part of it cannot be read: {', '.join(row['unreadable'])}.\n"
+              "It may need any idle skill, so nothing is suggested for archiving until that is fixed.")
     missing = sorted(kept - {bare(row["name"]) for row in rows} - {""})
     if missing:
         print(f"On the keep list but not installed: {', '.join(missing)}")
@@ -388,7 +420,7 @@ def report(rows, problems, evidence, silent, kept, args, cutoff):
     print("\nLeave alone (see verdict in --json):")
     print(f"  {len(pick('protected'))} protected: idle, but a skill worth keeping mentions them")
     print(f"  {len(pick('unproven'))} unproven: idle, but described on fewer than {args.min_described} days since last use"
-          + (", or not judged because of STOP" if silent else ""))
+          + (", or not judged because of STOP" if silent or half_read(rows) else ""))
     counts = collections.Counter(row["verdict"] for row in rows)
     print("\n" + ", ".join(f"{count} {verdict}" for verdict, count in counts.most_common()))
 

@@ -328,6 +328,30 @@ class SkillAuditTests(unittest.TestCase):
         self.assertEqual(rows["kept-helper"]["needed_by"], [])  # new, so it needs no protection
         self.assertEqual(self.audit("--grace", "0")["kept-helper"]["needed_by"], ["kept"])
 
+    def test_documents_in_a_linked_folder_protect_what_they_name(self):
+        parent, docs = self.skill("parent"), self.root / "docs"
+        docs.mkdir()
+        (docs / "more.md").write_text("Then run /helper.")
+        (parent / "references").symlink_to(docs, target_is_directory=True)
+        (docs / "back").symlink_to(parent, target_is_directory=True)  # a loop
+        self.skill("helper")
+        self.describe("helper")
+        self.log(self.home / "session-state", "one", [self.use("parent", 1)])
+        self.assertEqual(self.audit("--grace", "0")["helper"]["needed_by"], ["parent"])
+
+    def test_nothing_is_suggested_while_a_skill_worth_keeping_has_an_unreadable_document(self):
+        parent, idle = self.skill("parent"), self.skill("idle")
+        self.describe("idle")
+        self.log(self.home / "session-state", "one", [self.use("parent", 1)])
+        (parent / "gone.md").symlink_to("no-such-file")  # nothing there for an agent to read either
+        (idle / "notes.md").symlink_to("notes.md")  # a link to itself: there, but unreadable on every platform
+        self.assertEqual(self.audit("--grace", "0")["idle"]["verdict"], "unused")
+        self.assertNotIn("STOP", self.report)
+        (parent / "notes.md").symlink_to("notes.md")
+        self.assertEqual(self.audit("--grace", "0")["idle"]["verdict"], "unproven")
+        self.assertRegex(self.report, r"STOP: .*parent.*notes\.md")
+        self.assertNotIn("ARCHIVE", self.report)
+
     def test_what_archive_would_do_to_each_copy_is_pointed_out(self):
         self.skill("Twin")
         self.skill("Twin", root=self.agents)
