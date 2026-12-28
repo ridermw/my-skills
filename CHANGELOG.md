@@ -73,8 +73,11 @@ All notable changes to the skills in this repo.
 ### Added
 - **`skills-sync`** — refreshes installed skills with the CLI's own commands and
   finds the ones to remove. `scripts/skill_audit.py` compares installed skills with
-  local session logs and reports which to archive, review, test or fix. Archiving
-  is reversible and only touches personal skill folders.
+  local session logs and reports which to archive, review, test or fix. It suggests
+  a skill only after the logs show it described on 14 separate days without use, and
+  suggests nothing while an app in regular use has stopped logging skill loads.
+  Archiving is one rename that never overwrites, so an interrupted run needs no
+  repair, and it only touches personal skill folders.
 - **`extensions/project-room-browser`** — a Copilot CLI canvas that browses a
   project room: validity and drift signals, the faceted source inventory, room
   docs, files, and a Teams page showing per-conversation coverage. Read-only and
