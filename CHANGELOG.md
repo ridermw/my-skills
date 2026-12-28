@@ -71,6 +71,10 @@ All notable changes to the skills in this repo.
   review of #8.
 
 ### Added
+- **`skills-sync`** — refreshes installed skills with the CLI's own commands and
+  finds the ones to remove. `scripts/skill_audit.py` compares installed skills with
+  local session logs and reports which to archive, review, test or fix. Archiving
+  is reversible and only touches personal skill folders.
 - **`extensions/project-room-browser`** — a Copilot CLI canvas that browses a
   project room: validity and drift signals, the faceted source inventory, room
   docs, files, and a Teams page showing per-conversation coverage. Read-only and
