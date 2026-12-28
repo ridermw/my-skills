@@ -166,6 +166,14 @@ class SkillAuditTests(unittest.TestCase):
         self.log(self.home / "session-state", "one", [self.use("agency-tools-plan", 1), self.use("agency-a-b-c", 1)])
         self.assertEqual({row["verdict"] for row in self.audit("--grace", "0").values()}, {"active"})
 
+    def test_a_load_without_a_plugin_name_counts_for_every_skill_it_could_mean(self):
+        self.skill("plan")
+        self.skill("plan", root=self.root / "plugins/tools/skills", listed_as="tools:plan", source="plugin")
+        self.log(self.home / "session-state", "one", [self.use("tools:plan", 1)])
+        self.assertEqual({name: row["sessions"] for name, row in self.audit().items()}, {"plan": 0, "tools:plan": 1})
+        self.log(self.home / "session-state", "two", [self.use("plan", 1)])
+        self.assertEqual({name: row["sessions"] for name, row in self.audit().items()}, {"plan": 1, "tools:plan": 2})
+
     def test_unreadable_session_details_do_not_stop_the_audit(self):
         self.skill("good")
         self.log(self.home / "session-state", "one", [self.use("good", 1)])

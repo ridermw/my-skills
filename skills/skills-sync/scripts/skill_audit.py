@@ -118,10 +118,10 @@ def loaded_names(name, known, aliases):
     if not isinstance(name, str) or not name.strip():
         raise ValueError("skill load without a name")
     name = name.strip().lower()
-    exact = exact_names(name, known, aliases)
-    if exact:
-        return exact
-    if name.startswith("agency-") and name not in known:
+    found = exact_names(name, known, aliases) | set(known.get(name, []))  # without its plugin, it may be any of these
+    if found:
+        return found
+    if name.startswith("agency-"):
         name = max((k for k in known if name.endswith("-" + k)), key=len, default=name)
     return set(known.get(bare(name), []))
 
