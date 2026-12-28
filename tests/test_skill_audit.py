@@ -152,6 +152,28 @@ class SkillAuditTests(unittest.TestCase):
         rows = self.audit("--grace", "0")
         self.assertEqual((rows["tools:plan"]["sessions"], rows["tools-plan"]["sessions"]), (1, 0))
 
+    def test_a_name_that_fits_several_skills_protects_all_and_is_evidence_against_none(self):
+        for plugin, name in (("tools", "plan"), ("a", "b-c"), ("a-b", "c")):
+            self.skill(name, root=self.root / f"plugins/{plugin}/skills", listed_as=f"{plugin}:{name}", source="plugin")
+        self.skill("agency-tools-plan")  # also Scout's name for tools:plan, as agency-a-b-c is for two skills
+        self.describe("agency-tools-plan", "agency-a-b-c")
+        rows = self.audit("--grace", "0")
+        self.assertEqual({row["verdict"] for row in rows.values()}, {"unproven"})
+        parent = self.skill("parent", "Run /agency-tools-plan, then /agency-a-b-c.")
+        self.log(self.home / "session-state", "parent", [self.use("parent", 1)])
+        rows = self.audit("--grace", "0")
+        self.assertEqual({name for name, row in rows.items() if row["needed_by"]}, rows.keys() - {parent.name})
+        self.log(self.home / "session-state", "one", [self.use("agency-tools-plan", 1), self.use("agency-a-b-c", 1)])
+        self.assertEqual({row["verdict"] for row in self.audit("--grace", "0").values()}, {"active"})
+
+    def test_unreadable_session_details_do_not_stop_the_audit(self):
+        self.skill("good")
+        self.log(self.home / "session-state", "one", [self.use("good", 1)])
+        details = self.home / "session-state/one/workspace.yaml"
+        details.unlink()
+        details.mkdir()  # unreadable as a file on every platform
+        self.assertEqual(self.audit()["good"]["repos"], ["?"])
+
     def test_every_day_of_a_resumed_session_counts(self):
         self.skill("idle")
         self.skill("pushy")

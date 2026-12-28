@@ -73,9 +73,10 @@ def load_inventory(home, saved):
 
 def session_repository(log):
     workspace = log.parent / "workspace.yaml"
-    if not workspace.exists():
+    try:
+        text = workspace.read_text(errors="replace")
+    except OSError:  # only a detail of the report
         return None
-    text = workspace.read_text(errors="replace")
     for key in ("repository", "git_root", "cwd"):
         match = re.search(rf"^{key}:\s*(.+)$", text, re.M)
         if match:
@@ -92,18 +93,27 @@ def installed_names(skills):
 
 
 def scout_names(skills):
-    """Scout's names for plugin skills, agency-<plugin>-<skill>, mapped to the installed ones."""
-    return {f"agency-{skill_directory(skill).parent.parent.name}-{bare(skill['name'])}".lower(): skill["name"].lower()
-            for skill in skills if skill.get("source") == "plugin"}
+    """Scout's names for plugin skills, agency-<plugin>-<skill>, each with the installed skills it fits."""
+    aliases = collections.defaultdict(set)
+    for skill in skills:
+        if skill.get("source") == "plugin":
+            plugin = skill_directory(skill).parent.parent.name
+            aliases[f"agency-{plugin}-{bare(skill['name'])}".lower()].add(skill["name"].lower())
+    return aliases
+
+
+def exact_names(name, known, aliases):
+    """The installed skills with this name, whether their own or Scout's for them."""
+    return {full for full in known.get(bare(name), []) if full == name} | aliases.get(name, set())
 
 
 def described_name(name, known, aliases):
     """The one installed skill that a description is about, or None: a wrong guess could offer a skill."""
     name = name.strip().lower()
-    name = aliases.get(name, name)
+    exact = exact_names(name, known, aliases)
+    if exact:
+        return exact.pop() if len(exact) == 1 else None
     found = known.get(bare(name), [])
-    if name in found:
-        return name
     # One side may leave the plugin out, but two different plugins are two different skills.
     return found[0] if len(found) == 1 and not (":" in name and ":" in found[0]) else None
 
@@ -113,11 +123,12 @@ def loaded_names(name, known, aliases):
     if not isinstance(name, str) or not name.strip():
         raise ValueError("skill load without a name")
     name = name.strip().lower()
-    name = aliases.get(name, name)
+    exact = exact_names(name, known, aliases)
+    if exact:
+        return exact
     if name.startswith("agency-") and name not in known:
         name = max((k for k in known if name.endswith("-" + k)), key=len, default=name)
-    found = known.get(bare(name), [])
-    return [name] if name in found else found
+    return set(known.get(bare(name), []))
 
 
 def read_event(line, known, aliases, unknown):
@@ -240,7 +251,7 @@ def references(skill, names, aliases):
         # "loop" counts only when marked as a skill; a name like "test-driven-development" always does.
         mentioned |= {bare(name) for before, name, after in MENTION.findall(DECORATION.sub(" ", text))
                       if before or after or re.search("[:.-]", name)}
-    return {bare(aliases.get(name, name)) for name in mentioned} & names
+    return {bare(full) for name in mentioned for full in (name, *aliases.get(name, ()))} & names
 
 
 def classify(skills, usage, silent, kept, args, today):
