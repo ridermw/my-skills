@@ -71,7 +71,7 @@ the corresponding environment capabilities:
 
 - `skills-sync` — needs Python 3.9 or later and the Copilot CLI. Its usage evidence
   comes from local session logs, so it knows nothing about use on other machines.
-  Archiving has been run on macOS only; the Linux and Windows paths are untested.
+  Archiving is tested on macOS and Linux; the Windows path is untested.
 
 - `sync-repos` — needs `git` on `PATH` and an agent that can run shell commands.
   Its reference loop uses Bash/POSIX utilities; native Windows hosts need Git
