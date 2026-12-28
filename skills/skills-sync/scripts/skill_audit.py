@@ -25,6 +25,7 @@ DESCRIBED = re.compile(r"<skill>\s*<name>([^<\n]+)</name>\s*<description>\s*[^<\
 MENTION = re.compile(
     r"(?<![\w-])(`|/|skills/|skill:\s*)?([a-z0-9][\w-]*(?:[.:][a-z0-9][\w-]*)*)(?=(`?\s+skills?\b|/SKILL\.md)?)", re.I)
 DECORATION = re.compile(r"""[*"'\[\]]|\b_+|_+\b""")  # Markdown emphasis, quotes and link brackets around a name
+TIMESTAMP = re.compile(r'"timestamp"\s*:\s*"(\d{4}-\d\d-\d\d)')
 
 
 def parse_args(argv):
@@ -78,52 +79,70 @@ def session_repository(log):
     for key in ("repository", "git_root", "cwd"):
         match = re.search(rf"^{key}:\s*(.+)$", text, re.M)
         if match:
-            return match.group(1).strip().rstrip("/").split("/")[-1]
+            return match.group(1).strip()
     return None
+
+
+def installed_names(skills):
+    """Full names in lower case, by bare name: two plugins may each have a skill called `plan`."""
+    known = collections.defaultdict(list)
+    for skill in skills:
+        known[bare(skill["name"])].append(skill["name"].lower())
+    return known
 
 
 def scout_names(skills):
     """Scout's names for plugin skills, agency-<plugin>-<skill>, mapped to the installed ones."""
-    return {f"agency-{skill_directory(skill).parent.parent.name}-{bare(skill['name'])}".lower(): bare(skill["name"])
+    return {f"agency-{skill_directory(skill).parent.parent.name}-{bare(skill['name'])}".lower(): skill["name"].lower()
             for skill in skills if skill.get("source") == "plugin"}
 
 
-def loaded_name(name, known, aliases):
-    """The installed skill that a load refers to. Wrong guesses only protect a skill, so guess freely."""
+def described_name(name, known, aliases):
+    """The one installed skill that a description is about, or None: a wrong guess could offer a skill."""
+    name = name.strip().lower()
+    name = aliases.get(name, name)
+    found = known.get(bare(name), [])
+    if name in found:
+        return name
+    # One side may leave the plugin out, but two different plugins are two different skills.
+    return found[0] if len(found) == 1 and not (":" in name and ":" in found[0]) else None
+
+
+def loaded_names(name, known, aliases):
+    """The installed skills that a load may refer to. A wrong guess only protects a skill, so guess freely."""
     if not isinstance(name, str) or not name.strip():
         raise ValueError("skill load without a name")
-    name = bare(name)
-    if name in aliases:
-        return aliases[name]
+    name = name.strip().lower()
+    name = aliases.get(name, name)
     if name.startswith("agency-") and name not in known:
-        return max((k for k in known if name.endswith("-" + k)), key=len, default=name)
-    return name
+        name = max((k for k in known if name.endswith("-" + k)), key=len, default=name)
+    found = known.get(bare(name), [])
+    return [name] if name in found else found
 
 
 def read_event(line, known, aliases, unknown):
-    """Return (day, skills described, skill loaded) for one log line; raise MALFORMED if unreadable."""
+    """Return (day, skills described, skills loaded) for one log line; raise MALFORMED if unreadable."""
     event = json.loads(line)
     kind, data = event["type"], event["data"]
-    names, load = (), None
+    described, load = set(), None
     if kind == "system.message":
-        found = (bare(cli or scout) for cli, scout in DESCRIBED.findall(data["content"]))
-        names = {aliases.get(name, name) for name in found}
+        described = {described_name(cli or scout, known, aliases) for cli, scout in DESCRIBED.findall(data["content"])}
     elif kind in ("skill.invoked", "skill.invoked_ref"):
         size, content = data.get("contentLength"), data.get("content")
         if not isinstance(size, int):  # a load with an odd size is still a use
             size = len(content) if isinstance(content, str) else 0
-        load = {"name": loaded_name(data["name"], known, aliases), "chars": size, "trigger": str(data.get("trigger"))}
+        load = {"names": loaded_names(data["name"], known, aliases), "chars": size, "trigger": str(data.get("trigger"))}
     elif kind == "tool.execution_start" and data["toolName"] == "m_get_skill":
         arguments = data["arguments"]
         if isinstance(arguments, str):
             arguments = json.loads(arguments)
-        name = loaded_name(arguments["name"], known, aliases)
-        load = {"name": name, "chars": 0, "trigger": None}  # Scout logs neither size nor trigger
+        names = loaded_names(arguments["name"], known, aliases)
+        load = {"names": names, "chars": 0, "trigger": None}  # Scout logs neither size nor trigger
     else:
         if kind.startswith("skill.") and kind != "skill.context_delivered_ref":
             unknown.add(kind)
         return None
-    return dt.date.fromisoformat(event["timestamp"][:10]).isoformat(), names, load
+    return dt.date.fromisoformat(event["timestamp"][:10]).isoformat(), described - {None}, load
 
 
 def load_usage(args, known, aliases):
@@ -134,15 +153,15 @@ def load_usage(args, known, aliases):
     evidence = {"bad_events": 0, "bad_logs": 0, "unknown": set(), "hosts": {}}
     for host, logs in ((CLI, args.home.glob("session-state/*/events.jsonl")),
                        (SCOUT, args.scout_sessions.glob("*/events.jsonl"))):
-        evidence["hosts"][host] = {"days": [], "listings": 0, "loads": []}
+        evidence["hosts"][host] = {"sessions": 0, "days": set(), "listings": 0, "loads": []}
         for log in logs:
             read_log(log, host, known, aliases, usage, evidence)
     return usage, evidence
 
 
 def read_log(log, host, known, aliases, usage, evidence):
-    """Add one session to the evidence."""
-    seen, repository, described, line = evidence["hosts"][host], None, {}, ""
+    """Add one session, which may have been resumed on many days, to the evidence."""
+    seen, repository, days, listed = evidence["hosts"][host], None, set(), False
     try:
         lines = log.open(errors="replace")
     except OSError:
@@ -150,6 +169,8 @@ def read_log(log, host, known, aliases, usage, evidence):
         return
     with lines:
         for line in lines:
+            # Any event shows that the app was in use, even one that is cut short. It may quote older dates.
+            days.add(max(TIMESTAMP.findall(line), default=None))
             if not ('"skill.' in line or "m_get_skill" in line or '"system.message"' in line):
                 continue
             try:
@@ -159,28 +180,29 @@ def read_log(log, host, known, aliases, usage, evidence):
                 continue
             if not found:
                 continue
-            day, names, load = found
-            described.update(dict.fromkeys(names, day))
+            day, described, load = found
+            listed = listed or bool(described)
+            for name in described:
+                usage[name]["described"].add((day, host))
             if load:
                 seen["loads"].append(day)
                 repository = repository or session_repository(log) or "?"
-                entry = usage[load["name"]]
-                entry["sessions"][load["trigger"]].add(log.parent.name)
-                entry["chars"] += load["chars"]
-                entry["last"] = max(entry["last"], day)
-                entry["repos"][repository] += 1
-    # The newest date on the last line, which may be cut short; events can also quote older ones.
-    dates = re.findall(r'"timestamp"\s*:\s*"(\d{4}-\d\d-\d\d)', line)
-    seen["days"] += [max(dates)] if dates else []
-    seen["listings"] += bool(described)
-    for name, day in described.items():
-        usage[name]["described"].add((day, host))
+                for name in load["names"]:
+                    entry = usage[name]
+                    entry["sessions"][load["trigger"]].add(log.parent.name)
+                    entry["chars"] += load["chars"]
+                    entry["last"] = max(entry["last"], day)
+                    entry["repos"][repository] += 1
+    days.discard(None)
+    seen["sessions"] += bool(days)
+    seen["days"] |= days
+    seen["listings"] += listed
 
 
 def silent_hosts(evidence, args, cutoff):
     """Apps used regularly of late whose logs show no skill load: use there cannot be judged."""
     return [host for host, seen in evidence["hosts"].items()
-            if len({day for day in seen["days"] if day >= cutoff}) >= args.min_described
+            if len([day for day in seen["days"] if day >= cutoff]) >= args.min_described
             and not any(day >= cutoff for day in seen["loads"])]
 
 
@@ -209,7 +231,7 @@ def references(skill, names, aliases):
         # "loop" counts only when marked as a skill; a name like "test-driven-development" always does.
         mentioned |= {bare(name) for before, name, after in MENTION.findall(DECORATION.sub(" ", text))
                       if before or after or re.search("[:.-]", name)}
-    return ({aliases.get(name, name) for name in mentioned} & names) - {bare(skill["name"])}
+    return ({bare(aliases.get(name, name)) for name in mentioned} & names) - {bare(skill["name"])}
 
 
 def classify(skills, usage, silent, kept, args, today):
@@ -217,7 +239,7 @@ def classify(skills, usage, silent, kept, args, today):
     rows = []
     for skill in skills:
         name = bare(skill["name"])
-        used = usage[name]
+        used = usage[skill["name"].lower()]
         age = installed_days(skill_directory(skill), today)
         if used["described"]:  # an update can recreate the folder, which makes an old skill look new
             age = max(age or 0, (today - dt.date.fromisoformat(min(used["described"])[0])).days)
@@ -308,7 +330,7 @@ def report(rows, problems, evidence, silent, kept, args, cutoff):
           f"Copilot CLI\nsends about {DESCRIPTION_BUDGET:,}, so there a removed skill only makes room for another.\n")
     for host, seen in evidence["hosts"].items():
         if seen["days"]:
-            print(f"{host}: {len(seen['days'])} session logs, {min(seen['days'])} to {max(seen['days'])}. "
+            print(f"{host}: {seen['sessions']} session logs, {min(seen['days'])} to {max(seen['days'])}. "
                   f"{seen['listings']} show what the agent was told about skills. "
                   f"{sum(day >= cutoff for day in seen['loads'])} skill loads in {args.days} days.")
     if evidence["bad_events"] or evidence["bad_logs"] or evidence["unknown"]:
@@ -316,7 +338,7 @@ def report(rows, problems, evidence, silent, kept, args, cutoff):
               f"new kinds of skill event: {', '.join(sorted(evidence['unknown'])) or 'none'}. Some use may be missing.")
     for host in silent:
         print(f"STOP: {host} was in use but logged no skill load in {args.days} days. Either skills are not used "
-              "there or its log\nformat has changed. Nothing is suggested until you know which."
+              "there or its log\nformat has changed. The logs suggest nothing until you know which."
               + (" If they are not used, add --scout-sessions none." if host == SCOUT else ""))
     missing = sorted(kept - {bare(row["name"]) for row in rows} - {""})
     if missing:
@@ -341,7 +363,7 @@ def report(rows, problems, evidence, silent, kept, args, cutoff):
     section(f"ARCHIVE: no use logged, though described on {args.min_described}+ days", pick("unused"), notes)
     section(f"REVIEW: not used in {args.days} days, though described on {args.min_described}+ days since",
             pick("stale"), lambda r: f"last {r['last_used']} in {', '.join(r['repos'])}; {notes(r)}")
-    section("TEST: agents load these often, people almost never ask for them", heavy(rows),
+    section("TEST: agents load these often, people almost never ask for them", [] if silent else heavy(rows),
             lambda r: f"{r['unasked']} sessions, asked for in {r['asked']}, {r['chars_loaded']:,} characters loaded")
     if problems:
         print(f"\nBROKEN: the CLI cannot load these ({len(problems)})")
@@ -442,7 +464,7 @@ def main(argv=None):
         return 0
     kept = {bare(line.strip()) for line in keep_file.read_text().splitlines()} if keep_file.exists() else set()
     skills, problems = load_inventory(args.home, args.inventory)
-    known = {bare(skill["name"]) for skill in skills}
+    known = installed_names(skills)
     usage, evidence = load_usage(args, known, scout_names(skills))
     today = dt.date.today()
     cutoff = (today - dt.timedelta(days=args.days)).isoformat()

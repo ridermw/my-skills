@@ -79,11 +79,12 @@ class SkillAuditTests(unittest.TestCase):
         for name in ("recent", "old", "never"):
             self.skill(name)
         self.log(self.home / "session-state", "one", [self.use("recent", 5), self.use("old", 90)])
+        self.log(self.home / "session-state", "two", [self.use("old", 90)], repository="other/project")
         self.describe("recent", "old", "never")
         rows = self.audit("--grace", "0")
         self.assertEqual({name: row["verdict"] for name, row in rows.items()},
                          {"recent": "active", "old": "stale", "never": "unused"})
-        self.assertEqual(rows["old"]["repos"], ["project"])
+        self.assertCountEqual(rows["old"]["repos"], ["owner/project", "other/project"])
         self.assertEqual(self.audit()["never"]["verdict"], "new")
 
     def test_an_updated_folder_does_not_make_a_long_described_skill_look_new(self):
@@ -150,6 +151,32 @@ class SkillAuditTests(unittest.TestCase):
             "toolName": "m_get_skill", "arguments": {"name": "agency-tools-plan"}}}])
         rows = self.audit("--grace", "0")
         self.assertEqual((rows["tools:plan"]["sessions"], rows["tools-plan"]["sessions"]), (1, 0))
+
+    def test_every_day_of_a_resumed_session_counts(self):
+        self.skill("idle")
+        self.skill("pushy")
+        listing = "<skill><name>idle</name><description>Test.</description></skill>"
+        self.log(self.home / "session-state", "resumed", [self.prompt(listing, day) for day in range(14, 0, -1)])
+        for number in range(10):
+            self.log(self.home / "session-state", f"load-{number}", [self.use("pushy", 1)])
+        self.assertEqual(self.audit("--grace", "0")["idle"]["verdict"], "unused")
+        self.assertIn("TEST", self.report)
+        self.log(self.scout, "resumed", [self.prompt("No skills.", day) for day in range(14, 0, -1)])
+        self.assertEqual(self.audit("--grace", "0")["idle"]["verdict"], "unproven")
+        self.assertIn("Scout: 1 session logs", self.report)
+        self.assertIn("STOP: Scout", self.report)
+        self.assertNotIn("TEST", self.report)
+
+    def test_a_description_counts_only_for_the_plugin_it_names(self):
+        for plugin in ("alpha", "beta"):
+            self.skill("plan", root=self.root / f"plugins/{plugin}/skills", listed_as=f"{plugin}:plan", source="plugin")
+        self.describe("alpha:plan")
+        rows = self.audit("--grace", "0")
+        self.assertEqual((rows["alpha:plan"]["verdict"], rows["beta:plan"]["verdict"]), ("unused", "unproven"))
+        self.describe("plan")  # either plugin's
+        self.assertEqual(self.audit("--grace", "0")["beta:plan"]["verdict"], "unproven")
+        self.log(self.home / "session-state", "one", [self.use("plan", 1)])
+        self.assertEqual({row["verdict"] for row in self.audit("--grace", "0").values()}, {"active"})
 
     def test_malformed_events_are_counted_and_do_not_hide_later_ones(self):
         self.skill("good")

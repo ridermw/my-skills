@@ -38,7 +38,7 @@ If you will prune as well, run the audit first, so that you compare the same ski
 | ARCHIVE | Archive. Mention any that support rare but urgent work, such as incident response. |
 | REVIEW | Personal skill used in one git repo: copy it into that repo's `.github/skills/`, then archive it. Otherwise archive. |
 | TEST | Heavy use shows cost, not harm. Run the test below before suggesting removal. |
-| BROKEN | Shorten the description at its source, or archive it. |
+| BROKEN | Shorten the description at its source, or ask whether the skill is still wanted. This comes from the CLI, not the logs, so it says nothing about use. |
 | Leave alone | Nothing. A skill worth keeping mentions these, or agents rarely saw what they do. |
 
 Pass on what a line notes:
