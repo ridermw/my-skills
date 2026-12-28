@@ -230,7 +230,7 @@ def installed_days(directory, today):
 
 
 def references(skill, names, aliases):
-    """Names of other skills that this skill's documents mention, erring towards too many."""
+    """Bare names of the skills that this skill's documents mention, itself included, erring towards too many."""
     mentioned = set()
     for document in skill_directory(skill).rglob("*.md"):
         try:
@@ -240,7 +240,7 @@ def references(skill, names, aliases):
         # "loop" counts only when marked as a skill; a name like "test-driven-development" always does.
         mentioned |= {bare(name) for before, name, after in MENTION.findall(DECORATION.sub(" ", text))
                       if before or after or re.search("[:.-]", name)}
-    return ({bare(aliases.get(name, name)) for name in mentioned} & names) - {bare(skill["name"])}
+    return {bare(aliases.get(name, name)) for name in mentioned} & names
 
 
 def classify(skills, usage, silent, kept, args, today):
@@ -290,10 +290,12 @@ def mark_references(skills, rows):
     for _, row in pairs:
         by_name[bare(row["name"])].append(row)
     aliases = scout_names(skills)
-    refers_to = {id(row): sorted(references(skill, by_name.keys(), aliases)) for skill, row in pairs}
+    # Compare rows, not names: another plugin's skill of the same name is not this skill.
+    refers_to = {id(row): [other for name in sorted(references(skill, by_name.keys(), aliases))
+                           for other in by_name[name] if other is not row] for skill, row in pairs}
     queue = [row for _, row in pairs if row["verdict"] in TRUSTED]
     for row in queue:  # grows as each needed skill brings in its own references
-        for other in (other for name in refers_to[id(row)] for other in by_name[name]):
+        for other in refers_to[id(row)]:
             if other["verdict"] not in TRUSTED:
                 if other["verdict"] != "protected":
                     other["verdict"] = "protected"
@@ -301,9 +303,8 @@ def mark_references(skills, rows):
                 other["needed_by"].append(row["name"])
     for _, row in pairs:
         if row["verdict"] not in (*TRUSTED, "protected"):
-            for name in refers_to[id(row)]:
-                for other in by_name[name]:
-                    other["named_by"].append(row["name"])
+            for other in refers_to[id(row)]:
+                other["named_by"].append(row["name"])
 
 
 def personal_folders(args):

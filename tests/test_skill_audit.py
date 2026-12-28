@@ -179,6 +179,16 @@ class SkillAuditTests(unittest.TestCase):
         self.log(self.home / "session-state", "one", [self.use("plan", 1)])
         self.assertEqual({row["verdict"] for row in self.audit("--grace", "0").values()}, {"active"})
 
+    def test_a_skill_protects_its_namesake_in_another_plugin(self):
+        for plugin, body in (("alpha", "Then run beta:plan."), ("beta", "")):
+            self.skill("plan", body, root=self.root / f"plugins/{plugin}/skills", listed_as=f"{plugin}:plan",
+                       source="plugin")
+        self.describe("beta:plan")
+        self.log(self.home / "session-state", "one", [self.use("alpha:plan", 1)])
+        rows = self.audit("--grace", "0")
+        self.assertEqual((rows["alpha:plan"]["verdict"], rows["beta:plan"]["verdict"]), ("active", "protected"))
+        self.assertEqual((rows["alpha:plan"]["needed_by"], rows["beta:plan"]["needed_by"]), ([], ["alpha:plan"]))
+
     def test_malformed_events_are_counted_and_do_not_hide_later_ones(self):
         self.skill("good")
         today = dt.date.today().isoformat()
