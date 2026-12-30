@@ -278,13 +278,21 @@ async function main() {
             const origPerfNow = performance.now.bind(performance);
             const origDateNow = Date.now.bind(Date);
             const origSetTimeout = window.setTimeout.bind(window);
+            const origClearTimeout = window.clearTimeout.bind(window);
+            const origSetInterval = window.setInterval.bind(window);
+            const origClearInterval = window.clearInterval.bind(window);
             const baseEpoch = 1700000000000;
             let virtualNow = 0;
             let realtimePerfOffset = 0;
             let realtimeDateOffset = 0;
             let mode = 'virtual';
-            let nextId = 1;
+            let nextRafId = 1000000;
+            let nextTimerId = 1000000;
+            let nextTimerSeq = 1;
             const queue = new Map();
+            const virtualToNativeRaf = new Map();
+            const timers = new Map();
+            const virtualToNativeTimer = new Map();
 
             const continuousNow = () => (mode === 'virtual' ? virtualNow : origPerfNow() + realtimePerfOffset);
             performance.now = () => continuousNow();
@@ -294,29 +302,116 @@ async function main() {
               if (mode !== 'virtual') {
                 return origRAF((nativeTs) => cb(nativeTs + realtimePerfOffset));
               }
-              const id = nextId++;
+              const id = nextRafId++;
               queue.set(id, cb);
               return id;
             };
             window.cancelAnimationFrame = (id) => {
-              if (queue.has(id)) queue.delete(id);
-              else origCAF(id);
+              if (queue.has(id)) {
+                queue.delete(id);
+                return;
+              }
+              const nativeId = virtualToNativeRaf.get(id);
+              if (nativeId !== undefined) {
+                virtualToNativeRaf.delete(id);
+                origCAF(nativeId);
+                return;
+              }
+              origCAF(id);
             };
+            const normalizeDelay = (delay) => {
+              const raw = Number(delay);
+              return Number.isFinite(raw) && raw > 0 ? raw : 0;
+            };
+            const scheduleVirtualTimer = (fn, delay, args, isInterval) => {
+              if (mode !== 'virtual') {
+                return isInterval
+                  ? origSetInterval(fn, delay, ...args)
+                  : origSetTimeout(fn, delay, ...args);
+              }
+              const ms = normalizeDelay(delay);
+              const interval = isInterval ? Math.max(4, ms) : 0;
+              const id = nextTimerId++;
+              timers.set(id, {
+                id,
+                seq: nextTimerSeq++,
+                cb: fn,
+                args,
+                due: virtualNow + (isInterval ? interval : ms),
+                interval,
+                isInterval,
+              });
+              return id;
+            };
+            const clearVirtualOrNativeTimer = (id) => {
+              if (timers.has(id)) {
+                timers.delete(id);
+                return;
+              }
+              const rec = virtualToNativeTimer.get(id);
+              if (rec) {
+                rec.cleared = true;
+                virtualToNativeTimer.delete(id);
+                if (rec.kind === 'interval') origClearInterval(rec.nativeId);
+                else origClearTimeout(rec.nativeId);
+                return;
+              }
+              origClearTimeout(id);
+              origClearInterval(id);
+            };
+            window.setTimeout = (fn, delay, ...args) => scheduleVirtualTimer(fn, delay, args, false);
+            window.clearTimeout = (id) => clearVirtualOrNativeTimer(id);
+            window.setInterval = (fn, delay, ...args) => scheduleVirtualTimer(fn, delay, args, true);
+            window.clearInterval = (id) => clearVirtualOrNativeTimer(id);
+
+            const flushDueTimers = (targetNow, stepErrors) => {
+              const maxFirings = 512;
+              for (let fired = 0; fired < maxFirings; fired++) {
+                let next = null;
+                for (const entry of timers.values()) {
+                  if (entry.due > targetNow) continue;
+                  if (!next || entry.due < next.due || (entry.due === next.due && entry.seq < next.seq)) {
+                    next = entry;
+                  }
+                }
+                if (!next) break;
+                virtualNow = Math.max(virtualNow, next.due);
+                if (next.isInterval) {
+                  next.due = virtualNow + next.interval;
+                  next.seq = nextTimerSeq++;
+                } else {
+                  timers.delete(next.id);
+                }
+                if (typeof next.cb === 'function') {
+                  try {
+                    next.cb(...next.args);
+                  } catch (err) {
+                    stepErrors.push(String(err?.stack || err?.message || err));
+                  }
+                }
+              }
+            };
+
             window.__gameLabStep = async (frames, dt) => {
               const step = dt || fixedStepMs;
               const stepErrors = [];
               for (let i = 0; i < frames; i++) {
-                virtualNow += step;
-                const batch = [...queue.entries()];
-                queue.clear();
-                for (const [, cb] of batch) {
+                const targetNow = virtualNow + step;
+                flushDueTimers(targetNow, stepErrors);
+                virtualNow = targetNow;
+                const batchIds = [...queue.keys()];
+                for (const id of batchIds) {
+                  const cb = queue.get(id);
+                  if (!cb) continue;
+                  queue.delete(id);
                   try {
                     cb(virtualNow);
                   } catch (err) {
                     stepErrors.push(String(err?.stack || err?.message || err));
                   }
                 }
-                // Yield microtasks and a macrotask turn so async rAF loops can reschedule
+                flushDueTimers(targetNow, stepErrors);
+                // Yield microtasks and a macrotask turn so async rAF/timer loops can reschedule
                 await new Promise((resolve) => origSetTimeout(resolve, 0));
               }
               return stepErrors;
@@ -326,10 +421,46 @@ async function main() {
               realtimePerfOffset = virtualNow - origPerfNow();
               realtimeDateOffset = baseEpoch + Math.floor(virtualNow) - origDateNow();
               mode = 'realtime';
-              const pending = [...queue.values()];
+              const pendingRafs = [...queue.entries()];
               queue.clear();
-              for (const cb of pending) {
-                origRAF((nativeTs) => cb(nativeTs + realtimePerfOffset));
+              for (const [id, cb] of pendingRafs) {
+                const nativeId = origRAF((nativeTs) => {
+                  if (!virtualToNativeRaf.has(id)) return;
+                  virtualToNativeRaf.delete(id);
+                  cb(nativeTs + realtimePerfOffset);
+                });
+                virtualToNativeRaf.set(id, nativeId);
+              }
+              const pendingTimers = [...timers.values()].sort(
+                (a, b) => a.due - b.due || a.seq - b.seq
+              );
+              timers.clear();
+              for (const entry of pendingTimers) {
+                const remaining = Math.max(0, entry.due - virtualNow);
+                const rec = { kind: 'timeout', nativeId: 0, cleared: false };
+                if (!entry.isInterval) {
+                  rec.nativeId = origSetTimeout(() => {
+                    virtualToNativeTimer.delete(entry.id);
+                    if (rec.cleared) return;
+                    if (typeof entry.cb === 'function') entry.cb(...entry.args);
+                  }, remaining);
+                } else {
+                  rec.nativeId = origSetTimeout(() => {
+                    if (rec.cleared) return;
+                    try {
+                      if (typeof entry.cb === 'function') entry.cb(...entry.args);
+                    } finally {
+                      if (!rec.cleared) {
+                        rec.kind = 'interval';
+                        rec.nativeId = origSetInterval(() => {
+                          if (rec.cleared) return;
+                          if (typeof entry.cb === 'function') entry.cb(...entry.args);
+                        }, entry.interval);
+                      }
+                    }
+                  }, remaining);
+                }
+                virtualToNativeTimer.set(entry.id, rec);
               }
             };
           }

@@ -144,6 +144,17 @@ class GameLabTests(unittest.TestCase):
         r2b = self.gl.record_scores(lab2, "r2", {"g": [7], "k": [7]}, max_rounds=2)
         self.assertEqual(r2b["decision"], "stop_max_rounds")
 
+        # Re-scoring an earlier round preserves its chronological position
+        lab3 = self.root / ".game-lab-3"
+        self.gl.record_scores(lab3, "r1", {"g": [1]}, max_rounds=5)
+        self.gl.record_scores(lab3, "r2", {"g": [5]}, max_rounds=5)
+        r3c = self.gl.record_scores(lab3, "r3", {"g": [5]}, max_rounds=5)
+        self.assertEqual(r3c["decision"], "continue")
+        r1_again = self.gl.record_scores(lab3, "r1", {"g": [1]}, max_rounds=5)
+        self.assertEqual(r1_again["decision"], "continue")
+        names = [r["round"] for r in self.gl.load_ledger(lab3)["rounds"]]
+        self.assertEqual(names, ["r1", "r2", "r3"])
+
     def test_keep_best_and_traversal_rejected_without_deleting_artifacts(self) -> None:
         r1 = self.lab / "rounds" / "r1"
         r1.mkdir(parents=True)

@@ -472,8 +472,7 @@ def record_scores(
     overall_mean = round(statistics.mean(all_vals), 2)
 
     ledger = load_ledger(lab_dir)
-    # Replace existing entry for same round if re-scored
-    rounds = [r for r in ledger.get("rounds", []) if r.get("round") != round_name]
+    # Replace existing entry in place so re-scoring preserves chronological order
     entry = {
         "round": round_name,
         "timestamp": utc_now(),
@@ -482,7 +481,13 @@ def record_scores(
         "overallMean": overall_mean,
         "overallMedian": overall_median,
     }
-    rounds.append(entry)
+    rounds = list(ledger.get("rounds", []))
+    existing_idx = next((i for i, r in enumerate(rounds) if r.get("round") == round_name), None)
+    if existing_idx is not None:
+        rounds[existing_idx] = entry
+        rounds = [r for i, r in enumerate(rounds) if i == existing_idx or r.get("round") != round_name]
+    else:
+        rounds.append(entry)
     ledger["rounds"] = rounds
     save_ledger(lab_dir, ledger)
 
