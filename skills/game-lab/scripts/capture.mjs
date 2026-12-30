@@ -627,8 +627,10 @@ async function main() {
           },
           { nFrames: frameTargetCount, maxMs: probeTimeoutMs }
         );
-        if (result.timedOut && result.deltas.length === 0) {
-          throw new Error(`rAF timing probe timed out after ${probeTimeoutMs}ms with 0 frames (${url})`);
+        if (result.timedOut) {
+          throw new Error(
+            `rAF timing probe timed out after ${probeTimeoutMs}ms (${result.deltas.length}/${frameTargetCount} frames, ${url})`
+          );
         }
         const deltas = result.deltas;
         const s = [...deltas].sort((a, b) => a - b);
@@ -636,7 +638,7 @@ async function main() {
           url,
           isMain,
           frames: deltas.length,
-          timedOut: result.timedOut,
+          timedOut: false,
           medianMs: percentile(s, 0.5),
           p95Ms: percentile(s, 0.95),
           p99Ms: percentile(s, 0.99),
