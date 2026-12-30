@@ -10,7 +10,7 @@ Deterministic harness for iterative browser and 3D game sessions. Replaces ad-ho
 ## Why use it
 
 - **Prevents context & disk bloat:** Captures `<=1280px` JPEGs (`q=85`) + labeled contact sheets (`contact-sheet.jpg`) instead of raw DPR-2 PNGs, and `game-lab prune` keeps only `baseline`, `best`, and the last 2 candidate rounds.
-- **Enforces hard gates in code, not prose:** `game-lab run` runs unit tests, headless browser capture, frame-time timing (`median <= 16.7 ms`, `p95 <= 20 ms`), strict WebGL 2 no-float-target checks, zero console/page errors, and before/after visual metrology — exiting non-zero on regression.
+- **Enforces hard gates in code, not prose:** `game-lab run` runs unit tests, headless browser capture, frame-time timing (configured defaults: `median <= 16.7 ms`, `p95 <= 25.0 ms`), zero console/page errors, unconditional blank/void-frame checks on every captured shot, optional strict WebGL 2 no-float-target checks (`--strict-webgl2` / `"strictWebgl2": true`), and before/after visual metrology — exiting non-zero on regression.
 - **Stops plateau burns automatically:** `game-lab score` tracks fresh cross-model council JSON scores in `.game-lab/ledger.json` and emits `stop_max_rounds` (default 3) or `stop_plateau` (`< 0.5` median gain across 2 consecutive rounds).
 
 ## Prerequisites & invocation
@@ -79,6 +79,8 @@ $GAME_LAB pack --out .game-lab/showcase
   "viewport": { "width": 1280, "height": 720 },
   "quality": 85,
   "maxWidth": 1280,
+  "seed": 1337,
+  "fixedStepMs": 16.6667,
   "strictWebgl2": false,
   "offline": true,
   "maxMedianMs": 16.7,
@@ -93,7 +95,8 @@ $GAME_LAB pack --out .game-lab/showcase
 }
 ```
 
-Each shot's `actions` array supports `{ "click": "<selector>" }`, `{ "press": "<key>" }`, `{ "down": "<key>" }`, `{ "up": "<key>" }`, `{ "waitMs": 250 }`, and `{ "eval": "<js>" }`.
+- Each shot's `actions` array supports `{ "click": "<selector>" }`, `{ "press": "<key>" }`, `{ "down": "<key>" }`, `{ "up": "<key>" }`, `{ "waitMs": 250 }`, `{ "stepFrames": 10 }`, and `{ "eval": "<js>" }`.
+- When `seed` and `fixedStepMs` are set, `capture.mjs` seeds `Math.random` (Mulberry32) and steps `requestAnimationFrame` / `performance.now` / `Date.now` deterministically during shot capture, then switches back to native real-time `requestAnimationFrame` before running the frame-timing phase. Set `"fixedStepMs": 0` to disable virtual clock stepping.
 
 ## Guardrails
 

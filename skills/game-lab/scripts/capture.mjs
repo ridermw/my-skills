@@ -51,6 +51,8 @@ function parseArgs(argv) {
     height: 720,
     maxWidth: 1280,
     quality: 85,
+    seed: 1337,
+    fixedStepMs: 16.6667,
     strictWebgl2: false,
     offline: true,
     reducedMotion: false,
@@ -68,6 +70,8 @@ function parseArgs(argv) {
     else if (k === '--height') { opts.height = Number(v); i++; }
     else if (k === '--max-width') { opts.maxWidth = Number(v); i++; }
     else if (k === '--quality') { opts.quality = Number(v); i++; }
+    else if (k === '--seed') { opts.seed = v === 'none' ? null : Number(v); i++; }
+    else if (k === '--fixed-step-ms') { opts.fixedStepMs = Number(v); i++; }
     else if (k === '--timing-frames') { opts.timingFrames = Number(v); i++; }
     else if (k === '--timeout-ms') { opts.timeoutMs = Number(v); i++; }
     else if (k === '--strict-webgl2') { opts.strictWebgl2 = true; }
@@ -129,7 +133,19 @@ async function launchBrowser(pw, engine) {
   return await launcher.launch({ headless: true });
 }
 
-async function runAction(page, action) {
+async function stepVirtualClock(page, ms, stepMs) {
+  const frames = Math.max(1, Math.round(ms / stepMs));
+  await page.evaluate(
+    ({ count, dt }) => {
+      if (typeof window.__gameLabStep === 'function') {
+        window.__gameLabStep(count, dt);
+      }
+    },
+    { count: frames, dt: stepMs }
+  );
+}
+
+async function runAction(page, action, fixedStepMs) {
   if (action.click) {
     await page.locator(action.click).first().click();
   } else if (action.press) {
@@ -138,8 +154,21 @@ async function runAction(page, action) {
     await page.keyboard.down(action.down);
   } else if (action.up) {
     await page.keyboard.up(action.up);
+  } else if (typeof action.stepFrames === 'number' && action.stepFrames > 0) {
+    await page.evaluate(
+      ({ count, dt }) => {
+        if (typeof window.__gameLabStep === 'function') {
+          window.__gameLabStep(count, dt);
+        }
+      },
+      { count: action.stepFrames, dt: fixedStepMs > 0 ? fixedStepMs : 16.6667 }
+    );
   } else if (typeof action.waitMs === 'number') {
-    await page.waitForTimeout(action.waitMs);
+    if (fixedStepMs > 0) {
+      await stepVirtualClock(page, action.waitMs, fixedStepMs);
+    } else {
+      await page.waitForTimeout(action.waitMs);
+    }
   } else if (action.waitForSelector) {
     await page.locator(action.waitForSelector).first().waitFor({ state: 'visible' });
   } else if (action.eval) {
@@ -202,6 +231,66 @@ async function main() {
       }
     });
 
+    if (opts.seed !== null || opts.fixedStepMs > 0) {
+      await page.addInitScript(
+        ({ seed, fixedStepMs }) => {
+          if (seed !== null && Number.isFinite(seed)) {
+            let state = seed >>> 0;
+            Math.random = function () {
+              state = (state + 0x6d2b79f5) >>> 0;
+              let t = Math.imul(state ^ (state >>> 15), 1 | state);
+              t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+              return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+            };
+          }
+          if (fixedStepMs > 0) {
+            const origRAF = window.requestAnimationFrame.bind(window);
+            const origCAF = window.cancelAnimationFrame.bind(window);
+            const origPerfNow = performance.now.bind(performance);
+            const origDateNow = Date.now.bind(Date);
+            const baseEpoch = 1700000000000;
+            let virtualNow = 0;
+            let mode = 'virtual';
+            let nextId = 1;
+            const queue = new Map();
+
+            performance.now = () => (mode === 'virtual' ? virtualNow : origPerfNow());
+            Date.now = () => (mode === 'virtual' ? baseEpoch + Math.floor(virtualNow) : origDateNow());
+            window.requestAnimationFrame = (cb) => {
+              if (mode !== 'virtual') return origRAF(cb);
+              const id = nextId++;
+              queue.set(id, cb);
+              return id;
+            };
+            window.cancelAnimationFrame = (id) => {
+              if (queue.has(id)) queue.delete(id);
+              else origCAF(id);
+            };
+            window.__gameLabStep = (frames, dt) => {
+              const step = dt || fixedStepMs;
+              for (let i = 0; i < frames; i++) {
+                virtualNow += step;
+                const batch = [...queue.entries()];
+                queue.clear();
+                for (const [, cb] of batch) {
+                  cb(virtualNow);
+                }
+              }
+            };
+            window.__gameLabRealtime = () => {
+              mode = 'realtime';
+              const pending = [...queue.values()];
+              queue.clear();
+              for (const cb of pending) {
+                origRAF(cb);
+              }
+            };
+          }
+        },
+        { seed: opts.seed, fixedStepMs: opts.fixedStepMs }
+      );
+    }
+
     if (opts.strictWebgl2) {
       await page.addInitScript(() => {
         if (typeof WebGL2RenderingContext === 'undefined') return;
@@ -212,6 +301,10 @@ async function main() {
         const origFbTexLayer = proto.framebufferTextureLayer;
         const report = (window.__gameLabWebgl2 = { masked: 0, targets: 0, floatTargets: 0, draws: 0 });
         const formats = new WeakMap();
+        // Per-context map of framebuffer -> (attachment -> texture) and refcount of active color attachments per texture
+        const fboAttachments = new WeakMap();
+        const colorAttachCount = new WeakMap();
+
         const isFloatExt = (n) => /^(EXT_color_buffer_(half_)?float|WEBGL_color_buffer_float)$/i.test(n);
         proto.getExtension = function (n) {
           if (isFloatExt(n)) { report.masked++; return null; }
@@ -235,15 +328,10 @@ async function main() {
           return null;
         };
 
-        for (const fn of ['texStorage2D', 'texImage2D', 'texStorage3D', 'texImage3D']) {
-          const orig = proto[fn];
-          if (typeof orig !== 'function') continue;
-          proto[fn] = function (...args) {
-            const tex = currentTextureForTarget(this, args[0]);
-            if (tex) formats.set(tex, args[2]);
-            return orig.apply(this, args);
-          };
-        }
+        const currentFramebufferForTarget = (gl, target) => {
+          if (target === gl.READ_FRAMEBUFFER) return gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+          return gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+        };
 
         const isHigh = (gl, fmt) =>
           [gl.RGBA16F, gl.RGBA32F, gl.R16F, gl.R32F, gl.RG16F, gl.RG32F, gl.R11F_G11F_B10F].includes(fmt);
@@ -253,12 +341,51 @@ async function main() {
           return attachment >= gl.COLOR_ATTACHMENT0 && attachment < gl.COLOR_ATTACHMENT0 + maxAtt;
         };
 
+        const recordAttachment = (gl, target, attachment, tex) => {
+          const fbo = currentFramebufferForTarget(gl, target);
+          let ctxMap = fboAttachments.get(gl);
+          if (!ctxMap) { ctxMap = new Map(); fboAttachments.set(gl, ctxMap); }
+          let slots = ctxMap.get(fbo);
+          if (!slots) { slots = new Map(); ctxMap.set(fbo, slots); }
+          const prev = slots.get(attachment);
+          if (prev && prev !== tex) {
+            colorAttachCount.set(prev, Math.max(0, (colorAttachCount.get(prev) || 0) - 1));
+          }
+          if (tex) {
+            if (prev !== tex) {
+              colorAttachCount.set(tex, (colorAttachCount.get(tex) || 0) + 1);
+            }
+            slots.set(attachment, tex);
+          } else {
+            slots.delete(attachment);
+          }
+        };
+
+        for (const fn of ['texStorage2D', 'texImage2D', 'texStorage3D', 'texImage3D']) {
+          const orig = proto[fn];
+          if (typeof orig !== 'function') continue;
+          proto[fn] = function (...args) {
+            const tex = currentTextureForTarget(this, args[0]);
+            if (tex) {
+              formats.set(tex, args[2]);
+              if ((colorAttachCount.get(tex) || 0) > 0 && isHigh(this, args[2])) {
+                report.floatTargets++;
+                throw new Error('Float color target allocated while attached to framebuffer');
+              }
+            }
+            return orig.apply(this, args);
+          };
+        }
+
         proto.framebufferTexture2D = function (target, attachment, kind, object, level) {
-          if (isColorAttachment(this, attachment) && object) {
-            report.targets++;
-            if (isHigh(this, formats.get(object))) {
-              report.floatTargets++;
-              throw new Error('Float color target attempted without extension');
+          if (isColorAttachment(this, attachment)) {
+            recordAttachment(this, target, attachment, object || null);
+            if (object) {
+              report.targets++;
+              if (isHigh(this, formats.get(object))) {
+                report.floatTargets++;
+                throw new Error('Float color target attempted without extension');
+              }
             }
           }
           return origFbTex2D.call(this, target, attachment, kind, object, level);
@@ -266,11 +393,14 @@ async function main() {
 
         if (typeof origFbTexLayer === 'function') {
           proto.framebufferTextureLayer = function (target, attachment, object, level, layer) {
-            if (isColorAttachment(this, attachment) && object) {
-              report.targets++;
-              if (isHigh(this, formats.get(object))) {
-                report.floatTargets++;
-                throw new Error('Float layered color target attempted without extension');
+            if (isColorAttachment(this, attachment)) {
+              recordAttachment(this, target, attachment, object || null);
+              if (object) {
+                report.targets++;
+                if (isHigh(this, formats.get(object))) {
+                  report.floatTargets++;
+                  throw new Error('Float layered color target attempted without extension');
+                }
               }
             }
             return origFbTexLayer.call(this, target, attachment, object, level, layer);
@@ -302,14 +432,31 @@ async function main() {
     for (const shot of shots) {
       const name = String(shot.name || `shot-${capturedShots.length}`).replace(/[^a-zA-Z0-9_-]/g, '_');
       for (const action of shot.actions || []) {
-        await runAction(page, action);
+        await runAction(page, action, opts.fixedStepMs);
       }
       if (shot.waitMs) {
-        await page.waitForTimeout(shot.waitMs);
+        if (opts.fixedStepMs > 0) {
+          await stepVirtualClock(page, shot.waitMs, opts.fixedStepMs);
+        } else {
+          await page.waitForTimeout(shot.waitMs);
+        }
       }
       const outPath = path.join(opts.outDir, `${name}.jpg`);
       await page.screenshot({ path: outPath, type: 'jpeg', quality: opts.quality });
       capturedShots.push({ name, file: `${name}.jpg` });
+    }
+
+    // Switch back to native real-time clock before measuring real frame timing
+    if (opts.fixedStepMs > 0) {
+      for (const frame of page.frames()) {
+        try {
+          await frame.evaluate(() => {
+            if (typeof window.__gameLabRealtime === 'function') window.__gameLabRealtime();
+          });
+        } catch {
+          // ignore detached/cross-origin frame
+        }
+      }
     }
 
     // Measure unrecorded requestAnimationFrame timing
@@ -343,11 +490,29 @@ async function main() {
       note: 'Local machine headless measurement, not a guaranteed frame rate on all devices.',
     };
 
-    const webgl2Stats = await page.evaluate(() => window.__gameLabWebgl2 || null);
+    let webgl2Stats = null;
+    for (const frame of page.frames()) {
+      try {
+        const r = await frame.evaluate(() => window.__gameLabWebgl2 || null);
+        if (!r) continue;
+        if (!webgl2Stats) {
+          webgl2Stats = { masked: 0, targets: 0, floatTargets: 0, draws: 0, framesReporting: 0 };
+        }
+        webgl2Stats.masked += r.masked || 0;
+        webgl2Stats.targets += r.targets || 0;
+        webgl2Stats.floatTargets += r.floatTargets || 0;
+        webgl2Stats.draws += r.draws || 0;
+        webgl2Stats.framesReporting += 1;
+      } catch {
+        // ignore detached or cross-origin frame
+      }
+    }
     const captureMeta = {
       engine: opts.engine,
       browserVersion: browser.version(),
       target: opts.target,
+      seed: opts.seed,
+      fixedStepMs: opts.fixedStepMs,
       strictWebgl2: opts.strictWebgl2,
       offline: opts.offline,
       shots: capturedShots,

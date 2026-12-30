@@ -144,14 +144,39 @@ class GameLabTests(unittest.TestCase):
         r2b = self.gl.record_scores(lab2, "r2", {"g": [7], "k": [7]}, max_rounds=2)
         self.assertEqual(r2b["decision"], "stop_max_rounds")
 
-    def test_keep_best_rejected_without_deleting_artifacts(self) -> None:
+    def test_keep_best_and_traversal_rejected_without_deleting_artifacts(self) -> None:
         r1 = self.lab / "rounds" / "r1"
         r1.mkdir(parents=True)
         write_test_image(r1 / "start.jpg", (50, 70, 90))
         self.gl.promote_best(self.lab, "r1", self.root)
-        with self.assertRaises(ValueError):
-            self.gl.promote_best(self.lab, "best", self.root)
+        for bad in ("best", "..", "../escape", "/tmp/evil", "a/b"):
+            with self.assertRaises(ValueError):
+                self.gl.promote_best(self.lab, bad, self.root)
+            with self.assertRaises(ValueError):
+                self.gl.resolve_round_dir(self.lab, bad, allow_best=False)
         self.assertTrue((self.lab / "rounds" / "best" / "start.jpg").is_file())
+
+    @unittest.skipUnless(HAS_IMAGING, "requires Pillow and numpy")
+    def test_void_check_catches_first_run_and_newly_added_shots(self) -> None:
+        # First-run baseline with a black frame
+        base = self.lab / "rounds" / "baseline"
+        base.mkdir(parents=True)
+        write_test_image(base / "start.jpg", (0, 0, 0))
+        first_failures = self.gl.validate_capture_gate({"shots": [{"name": "start", "file": "start.jpg"}]}, base)
+        self.assertTrue(any("start" in f for f in first_failures))
+        # Zero-shot capture rejected
+        zero_failures = self.gl.validate_capture_gate({"shots": []}, base)
+        self.assertTrue(any("0 shots" in f for f in zero_failures))
+        # Newly added shot in onlyInAfter that is black must fail compute_diff
+        before = self.root / "b2"
+        after = self.root / "a2"
+        before.mkdir()
+        after.mkdir()
+        write_test_image(before / "start.jpg", (40, 60, 80), (10, 10, 60, 60))
+        write_test_image(after / "start.jpg", (40, 60, 80), (10, 10, 60, 60))
+        write_test_image(after / "new-black.jpg", (0, 0, 0))
+        diff = self.gl.compute_diff(before, after, after)
+        self.assertTrue(any("new-black" in w for w in diff["voidWarnings"]))
 
     def test_validate_diff_gate_rejects_missing_and_zero_matches(self) -> None:
         failures_zero = self.gl.validate_diff_gate({"matchedShots": 0, "onlyInBefore": ["start"], "voidWarnings": []})

@@ -10,6 +10,7 @@ import html
 import json
 import math
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -23,6 +24,22 @@ from typing import Any
 SCRIPT_DIR = Path(__file__).resolve().parent
 CAPTURE_MJS = SCRIPT_DIR / "capture.mjs"
 DEFAULT_LAB_DIR = ".game-lab"
+ROUND_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def resolve_round_dir(lab_dir: Path, round_name: str, *, allow_best: bool = False) -> Path:
+    """Validate round_name as a single safe path component strictly inside <lab_dir>/rounds."""
+    if not isinstance(round_name, str) or not ROUND_NAME_RE.match(round_name) or round_name in {".", ".."}:
+        raise ValueError(
+            f"Invalid round name {round_name!r}: must be a single name matching [A-Za-z0-9][A-Za-z0-9._-]*."
+        )
+    if not allow_best and round_name == "best":
+        raise ValueError("Round name 'best' is reserved; use 'game-lab keep <round>' to promote.")
+    rounds_root = (lab_dir / "rounds").resolve()
+    target = (rounds_root / round_name).resolve()
+    if target.parent != rounds_root:
+        raise ValueError(f"Round path {round_name!r} escapes {rounds_root}.")
+    return target
 
 
 def _require_imaging():
@@ -125,21 +142,37 @@ def image_metrics(arr: Any) -> dict[str, float]:
     }
 
 
+def _list_shot_images(d: Path) -> dict[str, Path]:
+    exts = {".jpg", ".jpeg", ".png", ".webp"}
+    skip = {"contact-sheet", "diff-sheet"}
+    found: dict[str, Path] = {}
+    if not d.is_dir():
+        return found
+    for p in sorted(d.iterdir()):
+        if p.is_file() and p.suffix.lower() in exts and p.stem not in skip and not p.stem.startswith("diff-"):
+            found[p.stem] = p
+    return found
+
+
+def check_void_frames(round_dir: Path) -> list[str]:
+    """Inspect every shot image in round_dir for blank/void output regardless of whether a baseline exists."""
+    np, Image, _ = _require_imaging()
+    warnings: list[str] = []
+    for name, path in _list_shot_images(round_dir).items():
+        with Image.open(path) as im:
+            arr = np.asarray(im.convert("RGB"), dtype=np.float32)
+        m = image_metrics(arr)
+        if m["darkPct"] >= 95.0 or m["stdLuma"] < 1.5:
+            warnings.append(f"{name}: near-blank/void frame (darkPct={m['darkPct']}%, stdLuma={m['stdLuma']})")
+    return warnings
+
+
 def compute_diff(before_dir: Path, after_dir: Path, out_dir: Path, amp: float = 4.0) -> dict[str, Any]:
     np, Image, _ = _require_imaging()
     out_dir.mkdir(parents=True, exist_ok=True)
-    exts = {".jpg", ".jpeg", ".png", ".webp"}
-    skip = {"contact-sheet", "diff-sheet"}
 
-    def shot_map(d: Path) -> dict[str, Path]:
-        found: dict[str, Path] = {}
-        for p in sorted(d.iterdir()):
-            if p.is_file() and p.suffix.lower() in exts and p.stem not in skip and not p.stem.startswith("diff-"):
-                found[p.stem] = p
-        return found
-
-    b_map = shot_map(before_dir)
-    a_map = shot_map(after_dir)
+    b_map = _list_shot_images(before_dir)
+    a_map = _list_shot_images(after_dir)
     common = sorted(set(b_map) & set(a_map))
 
     shots_report: list[dict[str, Any]] = []
@@ -186,6 +219,14 @@ def compute_diff(before_dir: Path, after_dir: Path, out_dir: Path, amp: float = 
             "after": m_after,
             "diffImage": diff_path.name,
         })
+
+    # Also validate newly added candidate shots (onlyInAfter) for blank/void content
+    for name in sorted(set(a_map) - set(b_map)):
+        with Image.open(a_map[name]) as ia:
+            aa = np.asarray(ia.convert("RGB"), dtype=np.float32)
+        m_after = image_metrics(aa)
+        if m_after["darkPct"] >= 95.0 or m_after["stdLuma"] < 1.5:
+            void_warnings.append(f"{name}: near-blank/void frame (darkPct={m_after['darkPct']}%, stdLuma={m_after['stdLuma']})")
 
     diff_sheet = stitch_contact_sheet(strip_tiles, out_dir / "diff-sheet.jpg", tile_w=420, tile_h=236, cols=3)
     report = {
@@ -361,6 +402,8 @@ def default_config(target: str = "dist/index.html", test_cmd: str = "npm test") 
         "viewport": {"width": 1280, "height": 720},
         "quality": 85,
         "maxWidth": 1280,
+        "seed": 1337,
+        "fixedStepMs": 16.6667,
         "strictWebgl2": False,
         "offline": True,
         "reducedMotion": False,
@@ -453,11 +496,8 @@ def record_scores(
 
 
 def promote_best(lab_dir: Path, round_name: str, cwd: Path) -> dict[str, Any]:
-    rounds_dir = lab_dir / "rounds"
-    src = rounds_dir / round_name
-    best_dir = rounds_dir / "best"
-    if round_name == "best" or src.resolve() == best_dir.resolve():
-        raise ValueError("Cannot promote 'best' onto itself; pass a concrete round name.")
+    src = resolve_round_dir(lab_dir, round_name, allow_best=False)
+    best_dir = (lab_dir / "rounds").resolve() / "best"
     if not src.is_dir():
         raise FileNotFoundError(f"Round directory does not exist: {src}")
     if best_dir.is_symlink() or best_dir.is_file():
@@ -661,6 +701,8 @@ def run_capture_cmd(
     viewport: dict[str, int],
     quality: int = 85,
     max_width: int = 1280,
+    seed: int | None = 1337,
+    fixed_step_ms: float = 16.6667,
     strict_webgl2: bool = False,
     offline: bool = True,
     reduced_motion: bool = False,
@@ -682,6 +724,8 @@ def run_capture_cmd(
         "--height", str(viewport.get("height", 720)),
         "--max-width", str(max_width),
         "--quality", str(quality),
+        "--seed", "none" if seed is None else str(seed),
+        "--fixed-step-ms", str(fixed_step_ms),
         "--timing-frames", str(timing_frames),
     ]
     if strict_webgl2:
@@ -728,7 +772,7 @@ def cmd_capture(args: argparse.Namespace) -> int:
     lab_dir = Path(args.lab_dir)
     cfg = load_json(lab_dir / "config.json", default_config())
     target = args.target or cfg["target"]
-    out_dir = lab_dir / "rounds" / args.round
+    out_dir = resolve_round_dir(lab_dir, args.round, allow_best=False)
     meta, rc = run_capture_cmd(
         target=target,
         out_dir=out_dir,
@@ -736,6 +780,8 @@ def cmd_capture(args: argparse.Namespace) -> int:
         viewport=cfg.get("viewport", {"width": 1280, "height": 720}),
         quality=int(cfg.get("quality", 85)),
         max_width=int(cfg.get("maxWidth", 1280)),
+        seed=cfg.get("seed", 1337),
+        fixed_step_ms=float(cfg.get("fixedStepMs", 16.6667)),
         strict_webgl2=bool(args.strict_webgl2 or cfg.get("strictWebgl2", False)),
         offline=bool(cfg.get("offline", True)),
         reduced_motion=bool(cfg.get("reducedMotion", False)),
@@ -797,6 +843,23 @@ def cmd_pack(args: argparse.Namespace) -> int:
     return 0
 
 
+def validate_capture_gate(meta: dict[str, Any], out_dir: Path) -> list[str]:
+    """Validate that a capture produced at least one non-blank shot, even without a baseline."""
+    failures: list[str] = []
+    shots = meta.get("shots") or []
+    if not shots:
+        failures.append("capture produced 0 shots")
+        return failures
+    missing_files = [s["file"] for s in shots if not (out_dir / s["file"]).is_file()]
+    if missing_files:
+        failures.append(f"captured shot files missing on disk: {missing_files}")
+    try:
+        failures.extend(check_void_frames(out_dir))
+    except RuntimeError:
+        pass
+    return failures
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     lab_dir = Path(args.lab_dir)
     cfg_path = Path(args.config) if args.config else lab_dir / "config.json"
@@ -804,6 +867,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     if cfg is None:
         raise FileNotFoundError(f"Config not found: {cfg_path}. Run `game-lab init` first.")
 
+    out_dir = resolve_round_dir(lab_dir, args.round, allow_best=False)
     failures: list[str] = []
     test_cmd = cfg.get("testCommand")
     test_ok = True
@@ -813,7 +877,6 @@ def cmd_run(args: argparse.Namespace) -> int:
             test_ok = False
             failures.append(f"testCommand failed (exit {t_res.returncode}): {(t_res.stderr or t_res.stdout)[-400:]}")
 
-    out_dir = lab_dir / "rounds" / args.round
     offline = bool(cfg.get("offline", True))
     meta, _ = run_capture_cmd(
         target=args.target or cfg["target"],
@@ -822,6 +885,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         viewport=cfg.get("viewport", {"width": 1280, "height": 720}),
         quality=int(cfg.get("quality", 85)),
         max_width=int(cfg.get("maxWidth", 1280)),
+        seed=cfg.get("seed", 1337),
+        fixed_step_ms=float(cfg.get("fixedStepMs", 16.6667)),
         strict_webgl2=bool(cfg.get("strictWebgl2", False)),
         offline=offline,
         reduced_motion=bool(cfg.get("reducedMotion", False)),
@@ -847,10 +912,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         failures.append(f"p95Ms {timing['p95Ms']} > maxP95Ms {max_p95}")
 
     diff_report = None
-    best_dir = lab_dir / "rounds" / "best"
-    if best_dir.is_dir() and args.round != "best":
+    best_dir = (lab_dir / "rounds").resolve() / "best"
+    if best_dir.is_dir():
         diff_report = compute_diff(best_dir, out_dir, out_dir)
         failures.extend(validate_diff_gate(diff_report))
+        if not (meta.get("shots") or []):
+            failures.append("capture produced 0 shots")
+    else:
+        failures.extend(validate_capture_gate(meta, out_dir))
 
     summary = {
         "round": args.round,
