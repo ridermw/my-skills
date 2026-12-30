@@ -15,6 +15,7 @@ skill's own instructions travel together without a build or installation step.
 | [`project-room`](skills/project-room/) | this repo | Turn a messy pile of sources into an inspectable "project room" — source inventory, duplicate/conflict/missing-context logs, per-source summaries, working brief — then draft a **grounded, source-cited deliverable** from the reviewed room. Preparation before drafting; stable source IDs; never overwrites originals or invents facts. Works with zero prior setup. |
 | [`adversarial-review`](skills/adversarial-review/) | this repo | Pressure-test an idea, plan, or change with genuinely independent reviewers instead of a generic pros/cons list. One optional intensity control (`low`, default `auto`, or `max`) governs history reuse and reviewer investment; the skill infers SPAR for decisions and Rubber Duck for selected paths unless explicitly forced. At `max`, and at `auto` when material disagreement or suspected overstatement appears, the review challenges those claims to prioritize actionable, high-impact findings: cross-examination when reviewer follow-up is available, or a disclosed independent- or self-challenge fallback otherwise. A full panel prefers the latest frontier GPT Astra and Gemini Carbon plus Claude or Grok. It requests `xhigh` where available, then `high`, without pinning versions. |
 | [`sync-repos`](skills/sync-repos/) | this repo | Bulk-update a folder of git clones in one pass: fetch, fast-forward, and report what advanced, what's dirty, what diverged, and what errored. Deliberately safe — `fetch` and `--ff-only` only; never force, reset, stash, or push. |
+| [`skills-sync`](skills/skills-sync/) | this repo | Refresh installed skills with the CLI's own commands, then find the ones not earning their place. A read-only audit reads Copilot CLI and Scout session logs to list skills that are never used, no longer used, too heavy, or broken. Approved removals are moved to an archive and can be restored. |
 | [`game-lab`](skills/game-lab/) | this repo | Deterministic capture, visual diff, frame-time/WebGL2 gate, decoded audio metrology, plateau-guarded council ledger, rolling lab pruning, showcase packager, and event-driven PR wait for iterative browser/3D game builds. |
 | [`ado-pr-build-monitor`](skills/ado-pr-build-monitor/) | this repo | Watch an Azure DevOps PR's build/policy gates to a terminal state, confirm work-item linkage, and on failure surface the failing stage plus root-cause log lines. Read-only: never comments, votes, or completes the PR. |
 | [`plan-exit-review`](skills/plan-exit-review/) | [Garry Tan](https://github.com/garrytan/gstack) (MIT), adapted | Bounded, interactive engineering-readiness review of a plan before coding: scope challenge → architecture → code → tests → performance, with recommendation-first questions. Review only. |
@@ -69,6 +70,9 @@ Most skill folders contain Markdown instructions only. Script-backed skills
 keep their helper scripts self-contained under `scripts/` and declare any
 runtime prerequisites below:
 
+- `skills-sync` — needs Python 3.9 or later and the Copilot CLI. Its usage evidence
+  comes from local session logs, so it knows nothing about use on other machines.
+  Archiving is tested on macOS and Linux; the Windows path is untested.
 - `game-lab` — includes `scripts/game_lab.py` (Python 3.9+ stdlib for `init`,
   `.wav` `audio`, `score`, `keep`, `prune`, `pack`, and `wait-pr` with `gh`)
   and `scripts/capture.mjs` (Node.js 18+ plus `playwright` or `playwright-core`
@@ -189,7 +193,7 @@ modifications. See [`NOTICE`](NOTICE).
 ## License
 
 [MIT](LICENSE) © Matthew Williams covers this repo's own work (`project-room`,
-`adversarial-review`, `sync-repos`, `game-lab`, `ado-pr-build-monitor`).
+`adversarial-review`, `sync-repos`, `skills-sync`, `game-lab`, `ado-pr-build-monitor`).
 The adapted `plan-exit-review` / `plan-mega-review` are MIT © Garry Tan with
 modifications MIT © Matthew Williams — see each folder's `LICENSE` and
 [`NOTICE`](NOTICE).
