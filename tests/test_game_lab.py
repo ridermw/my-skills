@@ -109,14 +109,33 @@ class GameLabTests(unittest.TestCase):
         self.assertGreaterEqual(res["onsetCount"], 2)
         self.assertEqual(res["clippedSamples"], 0)
 
-    def test_score_plateau_and_max_rounds(self) -> None:
-        # Baseline + 3 plateauing rounds
-        self.gl.record_scores(self.lab, "baseline", {"g": [2, 2], "k": [2, 2]}, max_rounds=5)
-        r1 = self.gl.record_scores(self.lab, "r1", {"g": [5, 5], "k": [5, 5]}, max_rounds=5)
+    def test_audio_opposite_phase_stereo_does_not_cancel(self) -> None:
+        wav_path = self.root / "antiphase.wav"
+        sr = 16000
+        n = sr // 2
+        interleaved = []
+        for i in range(n):
+            v = int(0.8 * math.sin(2.0 * math.pi * 440.0 * i / sr) * 32767)
+            interleaved.extend([v, -v])
+        with wave.open(str(wav_path), "wb") as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(sr)
+            w.writeframes(struct.pack(f"<{len(interleaved)}h", *interleaved))
+        res = self.gl.analyze_audio_file(wav_path)
+        self.assertEqual(res["channels"], 2)
+        self.assertGreater(res["rmsDbfs"], -10.0)
+        self.assertGreater(res["peakDbfs"], -3.0)
+        self.assertLess(res["silencePct"], 5.0)
+
+    def test_score_plateau_uses_median_and_max_rounds(self) -> None:
+        # Median stays 5.0 across 3 rounds even though mean rises by 0.6 each round
+        self.gl.record_scores(self.lab, "baseline", {"g": [2, 2, 2, 2, 2]}, max_rounds=5)
+        r1 = self.gl.record_scores(self.lab, "r1", {"g": [1, 5, 5, 5, 6]}, max_rounds=5)
         self.assertEqual(r1["decision"], "continue")
-        r2 = self.gl.record_scores(self.lab, "r2", {"g": [5.2, 5.2], "k": [5.2, 5.2]}, max_rounds=5)
+        r2 = self.gl.record_scores(self.lab, "r2", {"g": [1, 5, 5, 5, 9]}, max_rounds=5)
         self.assertEqual(r2["decision"], "continue")
-        r3 = self.gl.record_scores(self.lab, "r3", {"g": [5.3, 5.3], "k": [5.3, 5.3]}, max_rounds=5)
+        r3 = self.gl.record_scores(self.lab, "r3", {"g": [4, 5, 5, 5, 9]}, max_rounds=5)
         self.assertEqual(r3["decision"], "stop_plateau")
 
         # Max rounds cap
@@ -124,6 +143,32 @@ class GameLabTests(unittest.TestCase):
         self.gl.record_scores(lab2, "r1", {"g": [4], "k": [4]}, max_rounds=2)
         r2b = self.gl.record_scores(lab2, "r2", {"g": [7], "k": [7]}, max_rounds=2)
         self.assertEqual(r2b["decision"], "stop_max_rounds")
+
+    def test_keep_best_rejected_without_deleting_artifacts(self) -> None:
+        r1 = self.lab / "rounds" / "r1"
+        r1.mkdir(parents=True)
+        write_test_image(r1 / "start.jpg", (50, 70, 90))
+        self.gl.promote_best(self.lab, "r1", self.root)
+        with self.assertRaises(ValueError):
+            self.gl.promote_best(self.lab, "best", self.root)
+        self.assertTrue((self.lab / "rounds" / "best" / "start.jpg").is_file())
+
+    def test_validate_diff_gate_rejects_missing_and_zero_matches(self) -> None:
+        failures_zero = self.gl.validate_diff_gate({"matchedShots": 0, "onlyInBefore": ["start"], "voidWarnings": []})
+        self.assertEqual(len(failures_zero), 2)
+        failures_missing = self.gl.validate_diff_gate({"matchedShots": 1, "onlyInBefore": ["valve"], "voidWarnings": []})
+        self.assertEqual(len(failures_missing), 1)
+        self.assertIn("valve", failures_missing[0])
+        self.assertEqual(self.gl.validate_diff_gate({"matchedShots": 2, "onlyInBefore": [], "voidWarnings": []}), [])
+
+    def test_clear_round_artifacts_removes_stale_files(self) -> None:
+        d = self.lab / "rounds" / "r1"
+        d.mkdir(parents=True)
+        (d / "old-shot.jpg").write_bytes(b"stale")
+        (d / "diff.json").write_text("{}", encoding="utf-8")
+        self.gl._clear_round_artifacts(d)
+        self.assertFalse((d / "old-shot.jpg").exists())
+        self.assertFalse((d / "diff.json").exists())
 
     def test_prune_preserves_baseline_best_and_last_n(self) -> None:
         rounds = self.lab / "rounds"

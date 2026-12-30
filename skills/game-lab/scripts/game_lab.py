@@ -202,14 +202,27 @@ def compute_diff(before_dir: Path, after_dir: Path, out_dir: Path, amp: float = 
     return report
 
 
+def validate_diff_gate(diff_report: dict[str, Any]) -> list[str]:
+    """Return gate failure strings for missing reference shots, zero matches, or void frames."""
+    failures: list[str] = []
+    if diff_report.get("matchedShots", 0) == 0:
+        failures.append("diff matched 0 shots against best")
+    missing = diff_report.get("onlyInBefore") or []
+    if missing:
+        failures.append(f"missing reference shots from best: {missing}")
+    failures.extend(diff_report.get("voidWarnings") or [])
+    return failures
+
+
 # ---------------------------------------------------------------------------
 # Deterministic audio metrology
 # ---------------------------------------------------------------------------
 
-def read_wav_mono(wav_path: Path) -> tuple[int, list[float]]:
+def read_wav_channels(wav_path: Path) -> tuple[int, list[list[float]]]:
+    """Read WAV into per-channel sample lists without phase-cancelling downmix."""
     with wave.open(str(wav_path), "rb") as w:
         sr = w.getframerate()
-        ch = w.getnchannels()
+        ch = max(1, w.getnchannels())
         sw = w.getsampwidth()
         frames = w.readframes(w.getnframes())
     if sw == 2:
@@ -217,22 +230,20 @@ def read_wav_mono(wav_path: Path) -> tuple[int, list[float]]:
         raw.frombytes(frames)
         if sys.byteorder == "big":
             raw.byteswap()
-        scale = 32768.0
-        vals = [v / scale for v in raw]
+        interleaved = [v / 32768.0 for v in raw]
     elif sw == 4:
         raw = array.array("i")
         raw.frombytes(frames)
         if sys.byteorder == "big":
             raw.byteswap()
-        scale = 2147483648.0
-        vals = [v / scale for v in raw]
+        interleaved = [v / 2147483648.0 for v in raw]
     elif sw == 1:
-        vals = [(b - 128.0) / 128.0 for b in frames]
+        interleaved = [(b - 128.0) / 128.0 for b in frames]
     else:
         raise ValueError(f"Unsupported WAV sample width: {sw}")
-    if ch > 1:
-        vals = [sum(vals[i : i + ch]) / ch for i in range(0, len(vals) - (len(vals) % ch), ch)]
-    return sr, vals
+    n_frames = len(interleaved) // ch
+    channels = [interleaved[c : n_frames * ch : ch] for c in range(ch)]
+    return sr, channels
 
 
 def analyze_audio_file(media_path: Path) -> dict[str, Any]:
@@ -241,7 +252,7 @@ def analyze_audio_file(media_path: Path) -> dict[str, Any]:
     tmp_wav: Path | None = None
     try:
         if media_path.suffix.lower() == ".wav":
-            sr, samples = read_wav_mono(media_path)
+            sr, channels = read_wav_channels(media_path)
         else:
             ffmpeg = shutil.which("ffmpeg")
             if not ffmpeg:
@@ -250,24 +261,26 @@ def analyze_audio_file(media_path: Path) -> dict[str, Any]:
             os.close(fd)
             tmp_wav = Path(tmp_name)
             res = subprocess.run(
-                [ffmpeg, "-y", "-i", str(media_path), "-ac", "1", "-ar", "44100", "-sample_fmt", "s16", str(tmp_wav)],
+                [ffmpeg, "-y", "-i", str(media_path), "-ar", "44100", "-sample_fmt", "s16", str(tmp_wav)],
                 capture_output=True,
                 text=True,
                 timeout=60,
             )
             if res.returncode != 0:
                 raise RuntimeError(f"ffmpeg decode failed: {res.stderr[-300:]}")
-            sr, samples = read_wav_mono(tmp_wav)
+            sr, channels = read_wav_channels(tmp_wav)
     finally:
         if tmp_wav and tmp_wav.exists():
             tmp_wav.unlink()
 
-    n = len(samples)
-    duration = n / sr if sr and n else 0.0
-    if n == 0:
+    n_ch = len(channels)
+    n_frames = len(channels[0]) if channels else 0
+    duration = n_frames / sr if sr and n_frames else 0.0
+    if n_frames == 0:
         return {
             "file": str(media_path),
             "method": "decoded_waveform_not_ear",
+            "channels": n_ch,
             "durationSec": 0.0,
             "rmsDbfs": -120.0,
             "peakDbfs": -120.0,
@@ -280,25 +293,31 @@ def analyze_audio_file(media_path: Path) -> dict[str, Any]:
     sum_sq = 0.0
     peak = 0.0
     clipped = 0
-    for s in samples:
-        a = abs(s)
-        sum_sq += s * s
-        if a > peak:
-            peak = a
-        if a >= 0.995:
-            clipped += 1
-    rms = math.sqrt(sum_sq / n)
+    for ch_samples in channels:
+        for s in ch_samples:
+            a = abs(s)
+            sum_sq += s * s
+            if a > peak:
+                peak = a
+            if a >= 0.995:
+                clipped += 1
+    rms = math.sqrt(sum_sq / (n_frames * n_ch))
     rms_db = round(20.0 * math.log10(max(rms, 1e-6)), 2)
     peak_db = round(20.0 * math.log10(max(peak, 1e-6)), 2)
 
-    # 20 ms frame energy for silence & transient onset detection
+    # 20 ms frame energy across all channels (immune to opposite-phase cancellation)
     hop = max(1, int(sr * 0.02))
-    n_blocks = n // hop
+    n_blocks = n_frames // hop
     if n_blocks >= 1:
-        env = [
-            math.sqrt(sum(v * v for v in samples[i * hop : (i + 1) * hop]) / hop)
-            for i in range(n_blocks)
-        ]
+        env: list[float] = []
+        for i in range(n_blocks):
+            start = i * hop
+            end = start + hop
+            block_sq = 0.0
+            for ch_samples in channels:
+                for v in ch_samples[start:end]:
+                    block_sq += v * v
+            env.append(math.sqrt(block_sq / (hop * n_ch)))
         silent_blocks = sum(1 for e in env if e < 1e-3)
         silence_pct = round(silent_blocks / n_blocks * 100.0, 2)
         mean_env = statistics.mean(env)
@@ -319,6 +338,7 @@ def analyze_audio_file(media_path: Path) -> dict[str, Any]:
     return {
         "file": str(media_path),
         "method": "decoded_waveform_not_ear",
+        "channels": n_ch,
         "sampleRate": sr,
         "durationSec": round(duration, 2),
         "rmsDbfs": rms_db,
@@ -340,6 +360,7 @@ def default_config(target: str = "dist/index.html", test_cmd: str = "npm test") 
         "testCommand": test_cmd,
         "viewport": {"width": 1280, "height": 720},
         "quality": 85,
+        "maxWidth": 1280,
         "strictWebgl2": False,
         "offline": True,
         "reducedMotion": False,
@@ -410,13 +431,13 @@ def record_scores(
     elif len(iter_rounds) >= plateau_window + 1:
         recent = iter_rounds[-(plateau_window + 1):]
         deltas = [
-            round(recent[i + 1]["overallMean"] - recent[i]["overallMean"], 2)
+            round(recent[i + 1]["overallMedian"] - recent[i]["overallMedian"], 2)
             for i in range(plateau_window)
         ]
         if all(d < plateau_delta for d in deltas):
             decision = "stop_plateau"
             reason = (
-                f"Plateau detected: mean score deltas {deltas} were all < {plateau_delta} "
+                f"Plateau detected: median score deltas {deltas} were all < {plateau_delta} "
                 f"for {plateau_window} consecutive rounds. Stop and steer with a human playtest."
             )
 
@@ -434,9 +455,11 @@ def record_scores(
 def promote_best(lab_dir: Path, round_name: str, cwd: Path) -> dict[str, Any]:
     rounds_dir = lab_dir / "rounds"
     src = rounds_dir / round_name
+    best_dir = rounds_dir / "best"
+    if round_name == "best" or src.resolve() == best_dir.resolve():
+        raise ValueError("Cannot promote 'best' onto itself; pass a concrete round name.")
     if not src.is_dir():
         raise FileNotFoundError(f"Round directory does not exist: {src}")
-    best_dir = rounds_dir / "best"
     if best_dir.is_symlink() or best_dir.is_file():
         best_dir.unlink()
     elif best_dir.is_dir():
@@ -622,19 +645,30 @@ pairs.forEach(([name,bf,af],i)=>{{
 # Subcommand handlers
 # ---------------------------------------------------------------------------
 
+def _clear_round_artifacts(out_dir: Path) -> None:
+    if not out_dir.is_dir():
+        return
+    removable_exts = {".jpg", ".jpeg", ".png", ".webp", ".json"}
+    for entry in out_dir.iterdir():
+        if entry.is_file() and entry.suffix.lower() in removable_exts:
+            entry.unlink()
+
+
 def run_capture_cmd(
     target: str,
     out_dir: Path,
     shots: list[dict[str, Any]],
     viewport: dict[str, int],
     quality: int = 85,
+    max_width: int = 1280,
     strict_webgl2: bool = False,
     offline: bool = True,
     reduced_motion: bool = False,
     engine: str = "chromium",
     timing_frames: int = 120,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], int]:
     out_dir.mkdir(parents=True, exist_ok=True)
+    _clear_round_artifacts(out_dir)
     shots_file = out_dir / "_shots.json"
     save_json(shots_file, shots)
     cmd = [
@@ -646,6 +680,7 @@ def run_capture_cmd(
         "--engine", engine,
         "--width", str(viewport.get("width", 1280)),
         "--height", str(viewport.get("height", 720)),
+        "--max-width", str(max_width),
         "--quality", str(quality),
         "--timing-frames", str(timing_frames),
     ]
@@ -658,16 +693,19 @@ def run_capture_cmd(
 
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     shots_file.unlink(missing_ok=True)
-    if res.returncode != 0:
+    if res.returncode not in (0, 2):
         raise RuntimeError(f"capture.mjs failed:\n{res.stderr or res.stdout}")
     meta = json.loads(res.stdout)
 
-    # Stitch contact sheet
+    # Stitch contact sheet (skip cleanly if Pillow/numpy are absent)
     shot_imgs = [(s["name"], out_dir / s["file"]) for s in meta.get("shots", []) if (out_dir / s["file"]).exists()]
-    sheet = stitch_contact_sheet(shot_imgs, out_dir / "contact-sheet.jpg", quality=quality)
-    meta["contactSheet"] = sheet.name if sheet else None
+    try:
+        sheet = stitch_contact_sheet(shot_imgs, out_dir / "contact-sheet.jpg", quality=quality)
+        meta["contactSheet"] = sheet.name if sheet else None
+    except RuntimeError:
+        meta["contactSheet"] = None
     save_json(out_dir / "capture.json", meta)
-    return meta
+    return meta, res.returncode
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -691,12 +729,13 @@ def cmd_capture(args: argparse.Namespace) -> int:
     cfg = load_json(lab_dir / "config.json", default_config())
     target = args.target or cfg["target"]
     out_dir = lab_dir / "rounds" / args.round
-    meta = run_capture_cmd(
+    meta, rc = run_capture_cmd(
         target=target,
         out_dir=out_dir,
         shots=cfg.get("shots", [{"name": "start", "waitMs": 600, "actions": []}]),
         viewport=cfg.get("viewport", {"width": 1280, "height": 720}),
         quality=int(cfg.get("quality", 85)),
+        max_width=int(cfg.get("maxWidth", 1280)),
         strict_webgl2=bool(args.strict_webgl2 or cfg.get("strictWebgl2", False)),
         offline=bool(cfg.get("offline", True)),
         reduced_motion=bool(cfg.get("reducedMotion", False)),
@@ -704,7 +743,7 @@ def cmd_capture(args: argparse.Namespace) -> int:
         timing_frames=int(cfg.get("timingFrames", 120)),
     )
     print(json.dumps(meta, indent=2))
-    return 0
+    return 0 if rc == 0 else rc
 
 
 def cmd_diff(args: argparse.Namespace) -> int:
@@ -775,14 +814,16 @@ def cmd_run(args: argparse.Namespace) -> int:
             failures.append(f"testCommand failed (exit {t_res.returncode}): {(t_res.stderr or t_res.stdout)[-400:]}")
 
     out_dir = lab_dir / "rounds" / args.round
-    meta = run_capture_cmd(
+    offline = bool(cfg.get("offline", True))
+    meta, _ = run_capture_cmd(
         target=args.target or cfg["target"],
         out_dir=out_dir,
         shots=cfg.get("shots", [{"name": "start", "waitMs": 600, "actions": []}]),
         viewport=cfg.get("viewport", {"width": 1280, "height": 720}),
         quality=int(cfg.get("quality", 85)),
+        max_width=int(cfg.get("maxWidth", 1280)),
         strict_webgl2=bool(cfg.get("strictWebgl2", False)),
-        offline=bool(cfg.get("offline", True)),
+        offline=offline,
         reduced_motion=bool(cfg.get("reducedMotion", False)),
         engine=cfg.get("engine", "chromium"),
         timing_frames=int(cfg.get("timingFrames", 120)),
@@ -792,7 +833,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         failures.append(f"pageErrors: {meta['pageErrors']}")
     if meta.get("consoleErrors"):
         failures.append(f"consoleErrors: {meta['consoleErrors']}")
-    if meta.get("externalRequests"):
+    if offline and meta.get("externalRequests"):
         failures.append(f"externalRequests: {meta['externalRequests']}")
     if cfg.get("strictWebgl2") and (meta.get("webgl2") or {}).get("floatTargets", 0) > 0:
         failures.append(f"strictWebgl2 floatTargets > 0: {meta['webgl2']}")
@@ -809,8 +850,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     best_dir = lab_dir / "rounds" / "best"
     if best_dir.is_dir() and args.round != "best":
         diff_report = compute_diff(best_dir, out_dir, out_dir)
-        if diff_report.get("voidWarnings"):
-            failures.extend(diff_report["voidWarnings"])
+        failures.extend(validate_diff_gate(diff_report))
 
     summary = {
         "round": args.round,

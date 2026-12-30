@@ -13,9 +13,13 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
 function loadPlaywright() {
-  const candidates = [];
   if (process.env.GAME_LAB_PLAYWRIGHT_PATH) {
-    candidates.push(process.env.GAME_LAB_PLAYWRIGHT_PATH);
+    const direct = path.resolve(process.env.GAME_LAB_PLAYWRIGHT_PATH);
+    if (!existsSync(direct)) {
+      throw new Error(`GAME_LAB_PLAYWRIGHT_PATH does not exist: ${direct}`);
+    }
+    const req = createRequire(import.meta.url);
+    return req(direct);
   }
   const searchRoots = [
     process.cwd(),
@@ -32,12 +36,6 @@ function loadPlaywright() {
       }
     }
   }
-  for (const direct of candidates) {
-    if (existsSync(direct)) {
-      const req = createRequire(import.meta.url);
-      return req(direct);
-    }
-  }
   throw new Error(
     'Could not load playwright or playwright-core. Install playwright-core in ~/.cache/game-lab or set GAME_LAB_PLAYWRIGHT_PATH.'
   );
@@ -51,6 +49,7 @@ function parseArgs(argv) {
     engine: 'chromium',
     width: 1280,
     height: 720,
+    maxWidth: 1280,
     quality: 85,
     strictWebgl2: false,
     offline: true,
@@ -67,6 +66,7 @@ function parseArgs(argv) {
     else if (k === '--engine') { opts.engine = v; i++; }
     else if (k === '--width') { opts.width = Number(v); i++; }
     else if (k === '--height') { opts.height = Number(v); i++; }
+    else if (k === '--max-width') { opts.maxWidth = Number(v); i++; }
     else if (k === '--quality') { opts.quality = Number(v); i++; }
     else if (k === '--timing-frames') { opts.timingFrames = Number(v); i++; }
     else if (k === '--timeout-ms') { opts.timeoutMs = Number(v); i++; }
@@ -76,6 +76,11 @@ function parseArgs(argv) {
   }
   if (!opts.target || !opts.outDir) {
     throw new Error('Usage: capture.mjs --target <file-or-url> --out <dir> [--shots shots.json]');
+  }
+  if (opts.maxWidth > 0 && opts.width > opts.maxWidth) {
+    const scale = opts.maxWidth / opts.width;
+    opts.width = opts.maxWidth;
+    opts.height = Math.max(1, Math.round(opts.height * scale));
   }
   return opts;
 }
@@ -179,9 +184,21 @@ async function main() {
       if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 400));
       else if (m.type() === 'warning') consoleWarnings.push(m.text().slice(0, 180));
     });
+    const targetOrigin = targetUrl.startsWith('file://') ? null : new URL(targetUrl).origin;
     page.on('request', (r) => {
-      if (targetUrl.startsWith('file://') && /^https?:\/\//i.test(r.url())) {
-        externalRequests.push(r.url());
+      if (!opts.offline) return;
+      const reqUrl = r.url();
+      if (!/^https?:\/\//i.test(reqUrl)) return;
+      if (targetOrigin === null) {
+        externalRequests.push(reqUrl);
+      } else {
+        try {
+          if (new URL(reqUrl).origin !== targetOrigin) {
+            externalRequests.push(reqUrl);
+          }
+        } catch {
+          externalRequests.push(reqUrl);
+        }
       }
     });
 
@@ -191,11 +208,10 @@ async function main() {
         const proto = WebGL2RenderingContext.prototype;
         const origGetExt = proto.getExtension;
         const origGetExts = proto.getSupportedExtensions;
-        const origBindTex = proto.bindTexture;
-        const origFbTex = proto.framebufferTexture2D;
+        const origFbTex2D = proto.framebufferTexture2D;
+        const origFbTexLayer = proto.framebufferTextureLayer;
         const report = (window.__gameLabWebgl2 = { masked: 0, targets: 0, floatTargets: 0, draws: 0 });
         const formats = new WeakMap();
-        const bound = new Map();
         const isFloatExt = (n) => /^(EXT_color_buffer_(half_)?float|WEBGL_color_buffer_float)$/i.test(n);
         proto.getExtension = function (n) {
           if (isFloatExt(n)) { report.masked++; return null; }
@@ -205,30 +221,62 @@ async function main() {
           return origGetExts.call(this)?.filter((n) => !isFloatExt(n));
         };
         Object.defineProperty(window, 'MediaRecorder', { value: undefined, configurable: true });
-        proto.bindTexture = function (kind, t) {
-          bound.set(kind, t);
-          return origBindTex.call(this, kind, t);
+
+        const currentTextureForTarget = (gl, target) => {
+          if (target === gl.TEXTURE_2D) return gl.getParameter(gl.TEXTURE_BINDING_2D);
+          if (target === gl.TEXTURE_3D) return gl.getParameter(gl.TEXTURE_BINDING_3D);
+          if (target === gl.TEXTURE_2D_ARRAY) return gl.getParameter(gl.TEXTURE_BINDING_2D_ARRAY);
+          if (
+            target === gl.TEXTURE_CUBE_MAP ||
+            (target >= gl.TEXTURE_CUBE_MAP_POSITIVE_X && target <= gl.TEXTURE_CUBE_MAP_NEGATIVE_Z)
+          ) {
+            return gl.getParameter(gl.TEXTURE_BINDING_CUBE_MAP);
+          }
+          return null;
         };
-        for (const fn of ['texStorage2D', 'texImage2D']) {
+
+        for (const fn of ['texStorage2D', 'texImage2D', 'texStorage3D', 'texImage3D']) {
           const orig = proto[fn];
+          if (typeof orig !== 'function') continue;
           proto[fn] = function (...args) {
-            const tex = bound.get(args[0]);
+            const tex = currentTextureForTarget(this, args[0]);
             if (tex) formats.set(tex, args[2]);
             return orig.apply(this, args);
           };
         }
+
         const isHigh = (gl, fmt) =>
           [gl.RGBA16F, gl.RGBA32F, gl.R16F, gl.R32F, gl.RG16F, gl.RG32F, gl.R11F_G11F_B10F].includes(fmt);
+
+        const isColorAttachment = (gl, attachment) => {
+          const maxAtt = gl.getParameter(gl.MAX_COLOR_ATTACHMENTS) || 16;
+          return attachment >= gl.COLOR_ATTACHMENT0 && attachment < gl.COLOR_ATTACHMENT0 + maxAtt;
+        };
+
         proto.framebufferTexture2D = function (target, attachment, kind, object, level) {
-          if (attachment === this.COLOR_ATTACHMENT0 && object) {
+          if (isColorAttachment(this, attachment) && object) {
             report.targets++;
             if (isHigh(this, formats.get(object))) {
               report.floatTargets++;
               throw new Error('Float color target attempted without extension');
             }
           }
-          return origFbTex.call(this, target, attachment, kind, object, level);
+          return origFbTex2D.call(this, target, attachment, kind, object, level);
         };
+
+        if (typeof origFbTexLayer === 'function') {
+          proto.framebufferTextureLayer = function (target, attachment, object, level, layer) {
+            if (isColorAttachment(this, attachment) && object) {
+              report.targets++;
+              if (isHigh(this, formats.get(object))) {
+                report.floatTargets++;
+                throw new Error('Float layered color target attempted without extension');
+              }
+            }
+            return origFbTexLayer.call(this, target, attachment, object, level, layer);
+          };
+        }
+
         for (const fn of ['renderbufferStorage', 'renderbufferStorageMultisample']) {
           const orig = proto[fn];
           proto[fn] = function (...args) {
@@ -314,6 +362,9 @@ async function main() {
     await fs.writeFile(path.join(opts.outDir, 'timing.json'), JSON.stringify(timingSummary, null, 2));
     await fs.writeFile(path.join(opts.outDir, 'capture.json'), JSON.stringify(captureMeta, null, 2));
     process.stdout.write(JSON.stringify(captureMeta, null, 2) + '\n');
+    if (opts.strictWebgl2 && webgl2Stats && webgl2Stats.floatTargets > 0) {
+      process.exitCode = 2;
+    }
   } finally {
     await browser.close();
   }

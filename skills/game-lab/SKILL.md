@@ -13,33 +13,46 @@ Deterministic harness for iterative browser and 3D game sessions. Replaces ad-ho
 - **Enforces hard gates in code, not prose:** `game-lab run` runs unit tests, headless browser capture, frame-time timing (`median <= 16.7 ms`, `p95 <= 20 ms`), strict WebGL 2 no-float-target checks, zero console/page errors, and before/after visual metrology — exiting non-zero on regression.
 - **Stops plateau burns automatically:** `game-lab score` tracks fresh cross-model council JSON scores in `.game-lab/ledger.json` and emits `stop_max_rounds` (default 3) or `stop_plateau` (`< 0.5` median gain across 2 consecutive rounds).
 
-## Standard round loop
+## Prerequisites & invocation
+
+- **Core commands (`init`, `audio` for `.wav`, `score`, `keep`, `prune`, `pack`, `wait-pr`):** Python 3 standard library only (`wait-pr` also requires `gh`).
+- **Browser capture (`capture`, `run`):** Node.js 18+ and `playwright` or `playwright-core` (resolved from `GAME_LAB_PLAYWRIGHT_PATH`, active repo `node_modules`, or `~/.cache/game-lab/node_modules`).
+- **Image diff & contact sheets (`diff`, contact-sheet stitching, `maxWidth` downscaling):** Python `Pillow` and `numpy`.
+- **Non-WAV audio (`audio` on `.mp4`/`.webm`/`.mp3`):** `ffmpeg`.
+
+Invoke via `scripts/game_lab.py` directly (or symlink it onto `PATH` as `game-lab`):
 
 ```bash
+# Optional one-time launcher symlink
+ln -sfn "<skill-dir>/scripts/game_lab.py" ~/.local/bin/game-lab
+
+# Or call directly without installing a launcher
+GAME_LAB="python3 <skill-dir>/scripts/game_lab.py"
+
 # 1. Initialize once in the game repo (creates .game-lab/config.json; add .game-lab/ to .gitignore)
-game-lab init --target dist/Cel-Shift.html --test-cmd "npm test"
+$GAME_LAB init --target dist/Cel-Shift.html --test-cmd "npm test"
 
 # 2. Capture & gate the baseline, then promote it to best
-game-lab run baseline
-game-lab keep baseline
+$GAME_LAB run baseline
+$GAME_LAB keep baseline
 
 # 3. After each builder pass, run the deterministic gate
-game-lab run round-1
+$GAME_LAB run round-1
 
 # 4. Have FRESH cross-model reviewers (e.g., rubber-duck) inspect ONLY
 #    .game-lab/rounds/round-1/contact-sheet.jpg, diff-sheet.jpg, timing.json, diff.json.
 #    Never view dozens of raw PNGs in the parent orchestrator thread.
 
 # 5. Record reviewer scores and obey the stopping decision
-game-lab score round-1 --scores '{"graphics":[4,6,5],"kinetics":[3,6,5],"direction":[4,6,5]}'
+$GAME_LAB score round-1 --scores '{"graphics":[4,6,5],"kinetics":[3,6,5],"direction":[4,6,5]}'
 # -> prints {"decision": "continue" | "stop_plateau" | "stop_max_rounds", ...}
 
 # 6. Keep improvements (or git reset --hard on regression), then prune old captures
-game-lab keep round-1
-game-lab prune --keep-last 2
+$GAME_LAB keep round-1
+$GAME_LAB prune --keep-last 2
 
 # 7. Package the final offline before/after showcase
-game-lab pack --out .game-lab/showcase
+$GAME_LAB pack --out .game-lab/showcase
 ```
 
 ## Subcommands
