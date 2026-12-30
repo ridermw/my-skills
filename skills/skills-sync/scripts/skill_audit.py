@@ -249,9 +249,15 @@ def documents(directory, unreadable):
             continue
         seen.add(real)
         for name in files:
+            path = Path(folder, name)
             if name.lower().endswith(".md"):
                 try:
-                    yield Path(folder, name).read_text(errors="replace")
+                    yield path.read_text(errors="replace")
+                except OSError as error:
+                    note(error)
+            elif path.is_symlink():
+                try:
+                    path.stat()
                 except OSError as error:
                     note(error)
 

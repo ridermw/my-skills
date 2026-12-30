@@ -359,6 +359,11 @@ class SkillAuditTests(unittest.TestCase):
         self.assertEqual(self.audit("--grace", "0")["idle"]["verdict"], "unproven")
         self.assertRegex(self.report, r"STOP: .*parent.*notes\.md")
         self.assertNotIn("ARCHIVE", self.report)
+        (parent / "notes.md").unlink()
+        (parent / "references").symlink_to("references", target_is_directory=True)
+        self.assertEqual(self.audit("--grace", "0")["idle"]["verdict"], "unproven")
+        self.assertRegex(self.report, r"STOP: .*parent.*references")
+        self.assertNotIn("ARCHIVE", self.report)
 
     def test_what_archive_would_do_to_each_copy_is_pointed_out(self):
         self.skill("Twin")
