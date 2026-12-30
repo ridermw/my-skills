@@ -12,8 +12,14 @@ import tempfile
 import unittest
 import wave
 
-import numpy as np
-from PIL import Image
+try:
+    import numpy as np
+    from PIL import Image
+    HAS_IMAGING = True
+except ImportError:
+    np = None  # type: ignore[assignment]
+    Image = None  # type: ignore[assignment]
+    HAS_IMAGING = False
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_DIR = ROOT / "skills" / "game-lab"
@@ -28,12 +34,16 @@ def load_game_lab():
 
 
 def write_test_image(path: Path, color: tuple[int, int, int], box: tuple[int, int, int, int] | None = None) -> None:
-    arr = np.zeros((120, 160, 3), dtype=np.uint8)
-    arr[:, :] = color
-    if box is not None:
-        x0, y0, x1, y1 = box
-        arr[y0:y1, x0:x1] = (230, 180, 40)
-    Image.fromarray(arr).save(path, format="JPEG", quality=92)
+    if HAS_IMAGING:
+        arr = np.zeros((120, 160, 3), dtype=np.uint8)
+        arr[:, :] = color
+        if box is not None:
+            x0, y0, x1, y1 = box
+            arr[y0:y1, x0:x1] = (230, 180, 40)
+        Image.fromarray(arr).save(path, format="JPEG", quality=92)
+    else:
+        # Minimal placeholder bytes for non-imaging tests (prune/pack)
+        path.write_bytes(b"\xff\xd8\xff\xe0" + bytes(color) * 32 + b"\xff\xd9")
 
 
 def write_test_wav(path: Path, sr: int = 16000, seconds: float = 1.0, freq: float = 440.0, amp: float = 0.5) -> None:
@@ -67,6 +77,7 @@ class GameLabTests(unittest.TestCase):
         self.assertTrue((SKILL_DIR / "scripts" / "game_lab.py").is_file())
         self.assertTrue((SKILL_DIR / "scripts" / "capture.mjs").is_file())
 
+    @unittest.skipUnless(HAS_IMAGING, "requires Pillow and numpy")
     def test_diff_metrics_and_void_detection(self) -> None:
         before = self.root / "before"
         after = self.root / "after"

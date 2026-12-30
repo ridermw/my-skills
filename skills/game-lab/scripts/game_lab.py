@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import array
 import hashlib
 import html
 import json
@@ -19,12 +20,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-from PIL import Image, ImageDraw
-
 SCRIPT_DIR = Path(__file__).resolve().parent
 CAPTURE_MJS = SCRIPT_DIR / "capture.mjs"
 DEFAULT_LAB_DIR = ".game-lab"
+
+
+def _require_imaging():
+    try:
+        import numpy as np
+        from PIL import Image, ImageDraw
+        return np, Image, ImageDraw
+    except ImportError as exc:
+        raise RuntimeError("Pillow and numpy are required for image diffing and contact sheets.") from exc
 
 
 def utc_now() -> str:
@@ -78,6 +85,7 @@ def stitch_contact_sheet(
 ) -> Path | None:
     if not images:
         return None
+    _, Image, ImageDraw = _require_imaging()
     n = len(images)
     if cols is None:
         cols = 1 if n == 1 else (2 if n <= 4 else 3)
@@ -104,7 +112,8 @@ def stitch_contact_sheet(
     return out_path
 
 
-def image_metrics(arr: np.ndarray) -> dict[str, float]:
+def image_metrics(arr: Any) -> dict[str, float]:
+    np, _, _ = _require_imaging()
     luma = 0.2126 * arr[:, :, 0] + 0.7152 * arr[:, :, 1] + 0.0722 * arr[:, :, 2]
     dark_ratio = float(np.mean(luma < 8.0))
     clip_ratio = float(np.mean(luma > 247.0))
@@ -117,6 +126,7 @@ def image_metrics(arr: np.ndarray) -> dict[str, float]:
 
 
 def compute_diff(before_dir: Path, after_dir: Path, out_dir: Path, amp: float = 4.0) -> dict[str, Any]:
+    np, Image, _ = _require_imaging()
     out_dir.mkdir(parents=True, exist_ok=True)
     exts = {".jpg", ".jpeg", ".png", ".webp"}
     skip = {"contact-sheet", "diff-sheet"}
@@ -196,23 +206,33 @@ def compute_diff(before_dir: Path, after_dir: Path, out_dir: Path, amp: float = 
 # Deterministic audio metrology
 # ---------------------------------------------------------------------------
 
-def read_wav_mono(wav_path: Path) -> tuple[int, np.ndarray]:
+def read_wav_mono(wav_path: Path) -> tuple[int, list[float]]:
     with wave.open(str(wav_path), "rb") as w:
         sr = w.getframerate()
         ch = w.getnchannels()
         sw = w.getsampwidth()
         frames = w.readframes(w.getnframes())
     if sw == 2:
-        data = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+        raw = array.array("h")
+        raw.frombytes(frames)
+        if sys.byteorder == "big":
+            raw.byteswap()
+        scale = 32768.0
+        vals = [v / scale for v in raw]
     elif sw == 4:
-        data = np.frombuffer(frames, dtype=np.int32).astype(np.float32) / 2147483648.0
+        raw = array.array("i")
+        raw.frombytes(frames)
+        if sys.byteorder == "big":
+            raw.byteswap()
+        scale = 2147483648.0
+        vals = [v / scale for v in raw]
     elif sw == 1:
-        data = (np.frombuffer(frames, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+        vals = [(b - 128.0) / 128.0 for b in frames]
     else:
         raise ValueError(f"Unsupported WAV sample width: {sw}")
     if ch > 1:
-        data = data.reshape(-1, ch).mean(axis=1)
-    return sr, data
+        vals = [sum(vals[i : i + ch]) / ch for i in range(0, len(vals) - (len(vals) % ch), ch)]
+    return sr, vals
 
 
 def analyze_audio_file(media_path: Path) -> dict[str, Any]:
@@ -257,28 +277,41 @@ def analyze_audio_file(media_path: Path) -> dict[str, Any]:
             "onsetRateHz": 0.0,
         }
 
-    rms = float(np.sqrt(np.mean(samples ** 2)))
-    peak = float(np.max(np.abs(samples)))
+    sum_sq = 0.0
+    peak = 0.0
+    clipped = 0
+    for s in samples:
+        a = abs(s)
+        sum_sq += s * s
+        if a > peak:
+            peak = a
+        if a >= 0.995:
+            clipped += 1
+    rms = math.sqrt(sum_sq / n)
     rms_db = round(20.0 * math.log10(max(rms, 1e-6)), 2)
     peak_db = round(20.0 * math.log10(max(peak, 1e-6)), 2)
-    clipped = int(np.count_nonzero(np.abs(samples) >= 0.995))
 
     # 20 ms frame energy for silence & transient onset detection
     hop = max(1, int(sr * 0.02))
-    trimmed = samples[: (n // hop) * hop]
-    if len(trimmed) >= hop:
-        blocks = trimmed.reshape(-1, hop)
-        env = np.sqrt(np.mean(blocks ** 2, axis=1))
-        silence_pct = round(float(np.mean(env < 1e-3) * 100.0), 2)
-        flux = np.diff(env, prepend=env[0])
-        thresh = max(0.015, float(np.mean(env) + 2.0 * np.std(env)) * 0.35)
-        # Debounce onsets by 100 ms (5 hops)
+    n_blocks = n // hop
+    if n_blocks >= 1:
+        env = [
+            math.sqrt(sum(v * v for v in samples[i * hop : (i + 1) * hop]) / hop)
+            for i in range(n_blocks)
+        ]
+        silent_blocks = sum(1 for e in env if e < 1e-3)
+        silence_pct = round(silent_blocks / n_blocks * 100.0, 2)
+        mean_env = statistics.mean(env)
+        std_env = statistics.pstdev(env) if n_blocks > 1 else 0.0
+        thresh = max(0.015, (mean_env + 2.0 * std_env) * 0.35)
         onsets = 0
         last_idx = -10
-        for idx, val in enumerate(flux):
-            if val > thresh and (idx - last_idx) >= 5:
+        prev = env[0]
+        for idx, val in enumerate(env):
+            if (val - prev) > thresh and (idx - last_idx) >= 5:
                 onsets += 1
                 last_idx = idx
+            prev = val
     else:
         silence_pct = 100.0 if rms < 1e-3 else 0.0
         onsets = 0
