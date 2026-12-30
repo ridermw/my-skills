@@ -15,6 +15,7 @@ skill's own instructions travel together without a build or installation step.
 | [`project-room`](skills/project-room/) | this repo | Turn a messy pile of sources into an inspectable "project room" — source inventory, duplicate/conflict/missing-context logs, per-source summaries, working brief — then draft a **grounded, source-cited deliverable** from the reviewed room. Preparation before drafting; stable source IDs; never overwrites originals or invents facts. Works with zero prior setup. |
 | [`adversarial-review`](skills/adversarial-review/) | this repo | Pressure-test an idea, plan, or change with genuinely independent reviewers instead of a generic pros/cons list. One optional intensity control (`low`, default `auto`, or `max`) governs history reuse and reviewer investment; the skill infers SPAR for decisions and Rubber Duck for selected paths unless explicitly forced. At `max`, and at `auto` when material disagreement or suspected overstatement appears, the review challenges those claims to prioritize actionable, high-impact findings: cross-examination when reviewer follow-up is available, or a disclosed independent- or self-challenge fallback otherwise. A full panel prefers the latest frontier GPT Astra and Gemini Carbon plus Claude or Grok. It requests `xhigh` where available, then `high`, without pinning versions. |
 | [`sync-repos`](skills/sync-repos/) | this repo | Bulk-update a folder of git clones in one pass: fetch, fast-forward, and report what advanced, what's dirty, what diverged, and what errored. Deliberately safe — `fetch` and `--ff-only` only; never force, reset, stash, or push. |
+| [`skills-sync`](skills/skills-sync/) | this repo | Refresh installed skills with the CLI's own commands, then find the ones not earning their place. A read-only audit reads Copilot CLI and Scout session logs to list skills that are never used, no longer used, too heavy, or broken. Approved removals are moved to an archive and can be restored. |
 | [`ado-pr-build-monitor`](skills/ado-pr-build-monitor/) | this repo | Watch an Azure DevOps PR's build/policy gates to a terminal state, confirm work-item linkage, and on failure surface the failing stage plus root-cause log lines. Read-only: never comments, votes, or completes the PR. |
 | [`plan-exit-review`](skills/plan-exit-review/) | [Garry Tan](https://github.com/garrytan/gstack) (MIT), adapted | Bounded, interactive engineering-readiness review of a plan before coding: scope challenge → architecture → code → tests → performance, with recommendation-first questions. Review only. |
 | [`plan-mega-review`](skills/plan-mega-review/) | [Garry Tan](https://github.com/garrytan/gstack) (MIT), adapted | Maximum-rigor review for high-risk/cross-cutting plans (EXPANSION / HOLD / REDUCTION): system audit, failure-mode registry, threat model, observability + deploy. Review only. |
@@ -64,8 +65,13 @@ the skill's description (e.g. "organize my sources", "sync all my repos",
 
 ### Requirements
 
-All skill folders contain Markdown instructions rather than executables.
-Operational workflows still need the corresponding environment capabilities:
+Skill folders contain Markdown instructions rather than executables, except
+`skills-sync`, which includes one Python script. Operational workflows still need
+the corresponding environment capabilities:
+
+- `skills-sync` — needs Python 3.9 or later and the Copilot CLI. Its usage evidence
+  comes from local session logs, so it knows nothing about use on other machines.
+  Archiving is tested on macOS and Linux; the Windows path is untested.
 
 - `sync-repos` — needs `git` on `PATH` and an agent that can run shell commands.
   Its reference loop uses Bash/POSIX utilities; native Windows hosts need Git
@@ -179,7 +185,7 @@ modifications. See [`NOTICE`](NOTICE).
 ## License
 
 [MIT](LICENSE) © Matthew Williams covers this repo's own work (`project-room`,
-`adversarial-review`, `sync-repos`, `ado-pr-build-monitor`).
+`adversarial-review`, `sync-repos`, `skills-sync`, `ado-pr-build-monitor`).
 The adapted `plan-exit-review` / `plan-mega-review` are MIT © Garry Tan with
 modifications MIT © Matthew Williams — see each folder's `LICENSE` and
 [`NOTICE`](NOTICE).
