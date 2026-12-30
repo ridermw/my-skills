@@ -1,0 +1,159 @@
+"""Offline unit tests for the game-lab skill and CLI."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+import wave
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+SKILL_DIR = ROOT / "skills" / "game-lab"
+SCRIPT_PATH = SKILL_DIR / "scripts" / "game_lab.py"
+
+
+def load_game_lab():
+    spec = importlib.util.spec_from_file_location("game_lab", SCRIPT_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def write_test_image(path: Path, color: tuple[int, int, int], box: tuple[int, int, int, int] | None = None) -> None:
+    arr = np.zeros((120, 160, 3), dtype=np.uint8)
+    arr[:, :] = color
+    if box is not None:
+        x0, y0, x1, y1 = box
+        arr[y0:y1, x0:x1] = (230, 180, 40)
+    Image.fromarray(arr).save(path, format="JPEG", quality=92)
+
+
+def write_test_wav(path: Path, sr: int = 16000, seconds: float = 1.0, freq: float = 440.0, amp: float = 0.5) -> None:
+    n = int(sr * seconds)
+    samples = []
+    for i in range(n):
+        # First 0.2s silent, then pulsed tone so onset detector fires
+        if i < int(sr * 0.2) or (int(sr * 0.5) <= i < int(sr * 0.7)):
+            v = 0.0
+        else:
+            v = amp * math.sin(2.0 * math.pi * freq * i / sr)
+        samples.append(max(-32767, min(32767, int(v * 32767))))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+
+
+class GameLabTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.gl = load_game_lab()
+        self.tmp = tempfile.TemporaryDirectory(prefix="game-lab-test-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.lab = self.root / ".game-lab"
+
+    def test_skill_frontmatter_and_scripts_exist(self) -> None:
+        text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("name: game-lab", text.split("---")[1])
+        self.assertTrue((SKILL_DIR / "scripts" / "game_lab.py").is_file())
+        self.assertTrue((SKILL_DIR / "scripts" / "capture.mjs").is_file())
+
+    def test_diff_metrics_and_void_detection(self) -> None:
+        before = self.root / "before"
+        after = self.root / "after"
+        before.mkdir()
+        after.mkdir()
+        write_test_image(before / "start.jpg", (40, 60, 80), (20, 20, 80, 80))
+        write_test_image(after / "start.jpg", (40, 60, 80), (50, 20, 120, 80))
+        write_test_image(before / "void.jpg", (40, 60, 80), (10, 10, 50, 50))
+        write_test_image(after / "void.jpg", (0, 0, 0))
+
+        report = self.gl.compute_diff(before, after, after)
+        self.assertEqual(report["matchedShots"], 2)
+        self.assertTrue((after / "diff-sheet.jpg").is_file())
+        self.assertTrue((after / "diff.json").is_file())
+        self.assertEqual(len(report["voidWarnings"]), 1)
+        self.assertIn("void", report["voidWarnings"][0])
+        start_row = next(s for s in report["shots"] if s["name"] == "start")
+        self.assertGreater(start_row["mae"], 5.0)
+        self.assertGreater(start_row["changedPixelsPct"], 10.0)
+
+    def test_audio_waveform_metrology(self) -> None:
+        wav_path = self.root / "sample.wav"
+        write_test_wav(wav_path, amp=0.5)
+        res = self.gl.analyze_audio_file(wav_path)
+        self.assertEqual(res["method"], "decoded_waveform_not_ear")
+        self.assertAlmostEqual(res["durationSec"], 1.0, places=1)
+        self.assertGreater(res["rmsDbfs"], -20.0)
+        self.assertGreater(res["silencePct"], 20.0)
+        self.assertGreaterEqual(res["onsetCount"], 2)
+        self.assertEqual(res["clippedSamples"], 0)
+
+    def test_score_plateau_and_max_rounds(self) -> None:
+        # Baseline + 3 plateauing rounds
+        self.gl.record_scores(self.lab, "baseline", {"g": [2, 2], "k": [2, 2]}, max_rounds=5)
+        r1 = self.gl.record_scores(self.lab, "r1", {"g": [5, 5], "k": [5, 5]}, max_rounds=5)
+        self.assertEqual(r1["decision"], "continue")
+        r2 = self.gl.record_scores(self.lab, "r2", {"g": [5.2, 5.2], "k": [5.2, 5.2]}, max_rounds=5)
+        self.assertEqual(r2["decision"], "continue")
+        r3 = self.gl.record_scores(self.lab, "r3", {"g": [5.3, 5.3], "k": [5.3, 5.3]}, max_rounds=5)
+        self.assertEqual(r3["decision"], "stop_plateau")
+
+        # Max rounds cap
+        lab2 = self.root / ".game-lab-2"
+        self.gl.record_scores(lab2, "r1", {"g": [4], "k": [4]}, max_rounds=2)
+        r2b = self.gl.record_scores(lab2, "r2", {"g": [7], "k": [7]}, max_rounds=2)
+        self.assertEqual(r2b["decision"], "stop_max_rounds")
+
+    def test_prune_preserves_baseline_best_and_last_n(self) -> None:
+        rounds = self.lab / "rounds"
+        for i, name in enumerate(["baseline", "r1", "r2", "r3", "r4"]):
+            d = rounds / name
+            d.mkdir(parents=True)
+            write_test_image(d / "start.jpg", (50, 70, 90))
+            (d / "raw.png").write_bytes(b"\x89PNG" + b"0" * 4096)
+            os.utime(d, (1700000000 + i * 10, 1700000000 + i * 10))
+        self.gl.promote_best(self.lab, "r2", self.root)
+
+        res = self.gl.prune_lab(self.lab, keep_last=2)
+        self.assertEqual(res["removedDirs"], ["r1"])
+        self.assertTrue((rounds / "baseline").is_dir())
+        self.assertTrue((rounds / "best").is_dir())
+        self.assertTrue((rounds / "r2").is_dir())  # protected as best round
+        self.assertTrue((rounds / "r3").is_dir())
+        self.assertTrue((rounds / "r4").is_dir())
+        self.assertFalse((rounds / "r3" / "raw.png").exists())  # raw PNG bloat pruned
+        self.assertGreater(res["freedBytes"], 4000)
+
+    def test_pack_showcase(self) -> None:
+        for name, box in [("baseline", (10, 10, 40, 40)), ("r1", (40, 40, 120, 100))]:
+            d = self.lab / "rounds" / name
+            d.mkdir(parents=True)
+            write_test_image(d / "start.jpg", (30, 50, 70), box)
+            self.gl.save_json(d / "timing.json", {"viewport": "1280x720", "frames": 60, "medianMs": 16.7, "p95Ms": 16.8, "p99Ms": 17.0, "lateFramesOver20ms": 0, "note": "local test"})
+        self.gl.record_scores(self.lab, "baseline", {"graphics": [2, 3], "kinetics": [2, 3]})
+        self.gl.record_scores(self.lab, "r1", {"graphics": [5, 6], "kinetics": [5, 6]})
+        self.gl.promote_best(self.lab, "r1", self.root)
+
+        out = self.root / "showcase"
+        res = self.gl.pack_showcase(self.lab, out, title="Smoke Test Showcase")
+        self.assertEqual(res["shotsPacked"], 1)
+        html_text = (out / "Start.html").read_text(encoding="utf-8")
+        self.assertIn("Smoke Test Showcase", html_text)
+        self.assertIn("16.7", html_text)
+        self.assertTrue((out / "SHA256SUMS.txt").is_file())
+        self.assertTrue((out / "start-before.jpg").is_file())
+        self.assertTrue((out / "start-after.jpg").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()
