@@ -335,7 +335,7 @@ async function main() {
               timers.set(id, {
                 id,
                 seq: nextTimerSeq++,
-                cb: fn,
+                cb: typeof fn === 'function' ? fn.bind(window) : null,
                 args,
                 due: virtualNow + (isInterval ? interval : ms),
                 interval,
@@ -364,9 +364,10 @@ async function main() {
             window.setInterval = (fn, delay, ...args) => scheduleVirtualTimer(fn, delay, args, true);
             window.clearInterval = (id) => clearVirtualOrNativeTimer(id);
 
-            const flushDueTimers = (targetNow, stepErrors) => {
+            const flushDueTimers = async (targetNow, stepErrors) => {
               const maxFirings = 512;
               for (let fired = 0; fired < maxFirings; fired++) {
+                if (mode !== 'virtual') break;
                 let next = null;
                 for (const entry of timers.values()) {
                   if (entry.due > targetNow) continue;
@@ -389,6 +390,8 @@ async function main() {
                     stepErrors.push(String(err?.stack || err?.message || err));
                   }
                 }
+                // Drain queued microtasks/Promise continuations before the next timer or rAF
+                await new Promise((resolve) => origSetTimeout(resolve, 0));
               }
             };
 
@@ -397,7 +400,7 @@ async function main() {
               const stepErrors = [];
               for (let i = 0; i < frames; i++) {
                 const targetNow = virtualNow + step;
-                flushDueTimers(targetNow, stepErrors);
+                await flushDueTimers(targetNow, stepErrors);
                 virtualNow = targetNow;
                 const batchIds = [...queue.keys()];
                 for (const id of batchIds) {
@@ -410,7 +413,7 @@ async function main() {
                     stepErrors.push(String(err?.stack || err?.message || err));
                   }
                 }
-                flushDueTimers(targetNow, stepErrors);
+                await flushDueTimers(targetNow, stepErrors);
                 // Yield microtasks and a macrotask turn so async rAF/timer loops can reschedule
                 await new Promise((resolve) => origSetTimeout(resolve, 0));
               }
