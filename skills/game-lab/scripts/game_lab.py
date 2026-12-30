@@ -855,8 +855,8 @@ def validate_capture_gate(meta: dict[str, Any], out_dir: Path) -> list[str]:
         failures.append(f"captured shot files missing on disk: {missing_files}")
     try:
         failures.extend(check_void_frames(out_dir))
-    except RuntimeError:
-        pass
+    except RuntimeError as exc:
+        failures.append(f"blank-frame validation unavailable: {exc}")
     return failures
 
 

@@ -133,16 +133,36 @@ async function launchBrowser(pw, engine) {
   return await launcher.launch({ headless: true });
 }
 
+async function stepFramesAllFrames(page, frames, dt, fixedStepMs) {
+  if (fixedStepMs > 0) {
+    for (let i = 0; i < frames; i++) {
+      for (const frame of page.frames()) {
+        try {
+          await frame.evaluate(
+            async (stepDt) => {
+              if (typeof window.__gameLabStep === 'function') {
+                await window.__gameLabStep(1, stepDt);
+              }
+            },
+            dt
+          );
+        } catch {
+          // ignore detached or cross-origin frame
+        }
+      }
+    }
+  } else {
+    await page.evaluate(async (count) => {
+      for (let i = 0; i < count; i++) {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+      }
+    }, frames);
+  }
+}
+
 async function stepVirtualClock(page, ms, stepMs) {
   const frames = Math.max(1, Math.round(ms / stepMs));
-  await page.evaluate(
-    ({ count, dt }) => {
-      if (typeof window.__gameLabStep === 'function') {
-        window.__gameLabStep(count, dt);
-      }
-    },
-    { count: frames, dt: stepMs }
-  );
+  await stepFramesAllFrames(page, frames, stepMs, stepMs);
 }
 
 async function runAction(page, action, fixedStepMs) {
@@ -155,14 +175,7 @@ async function runAction(page, action, fixedStepMs) {
   } else if (action.up) {
     await page.keyboard.up(action.up);
   } else if (typeof action.stepFrames === 'number' && action.stepFrames > 0) {
-    await page.evaluate(
-      ({ count, dt }) => {
-        if (typeof window.__gameLabStep === 'function') {
-          window.__gameLabStep(count, dt);
-        }
-      },
-      { count: action.stepFrames, dt: fixedStepMs > 0 ? fixedStepMs : 16.6667 }
-    );
+    await stepFramesAllFrames(page, action.stepFrames, fixedStepMs > 0 ? fixedStepMs : 16.6667, fixedStepMs);
   } else if (typeof action.waitMs === 'number') {
     if (fixedStepMs > 0) {
       await stepVirtualClock(page, action.waitMs, fixedStepMs);
@@ -248,16 +261,23 @@ async function main() {
             const origCAF = window.cancelAnimationFrame.bind(window);
             const origPerfNow = performance.now.bind(performance);
             const origDateNow = Date.now.bind(Date);
+            const origSetTimeout = window.setTimeout.bind(window);
             const baseEpoch = 1700000000000;
             let virtualNow = 0;
+            let realtimePerfOffset = 0;
+            let realtimeDateOffset = 0;
             let mode = 'virtual';
             let nextId = 1;
             const queue = new Map();
 
-            performance.now = () => (mode === 'virtual' ? virtualNow : origPerfNow());
-            Date.now = () => (mode === 'virtual' ? baseEpoch + Math.floor(virtualNow) : origDateNow());
+            const continuousNow = () => (mode === 'virtual' ? virtualNow : origPerfNow() + realtimePerfOffset);
+            performance.now = () => continuousNow();
+            Date.now = () =>
+              mode === 'virtual' ? baseEpoch + Math.floor(virtualNow) : Math.floor(origDateNow() + realtimeDateOffset);
             window.requestAnimationFrame = (cb) => {
-              if (mode !== 'virtual') return origRAF(cb);
+              if (mode !== 'virtual') {
+                return origRAF((nativeTs) => cb(nativeTs + realtimePerfOffset));
+              }
               const id = nextId++;
               queue.set(id, cb);
               return id;
@@ -266,7 +286,7 @@ async function main() {
               if (queue.has(id)) queue.delete(id);
               else origCAF(id);
             };
-            window.__gameLabStep = (frames, dt) => {
+            window.__gameLabStep = async (frames, dt) => {
               const step = dt || fixedStepMs;
               for (let i = 0; i < frames; i++) {
                 virtualNow += step;
@@ -275,14 +295,19 @@ async function main() {
                 for (const [, cb] of batch) {
                   cb(virtualNow);
                 }
+                // Yield microtasks and a macrotask turn so async rAF loops can reschedule
+                await new Promise((resolve) => origSetTimeout(resolve, 0));
               }
             };
             window.__gameLabRealtime = () => {
+              if (mode === 'realtime') return;
+              realtimePerfOffset = virtualNow - origPerfNow();
+              realtimeDateOffset = baseEpoch + Math.floor(virtualNow) - origDateNow();
               mode = 'realtime';
               const pending = [...queue.values()];
               queue.clear();
               for (const cb of pending) {
-                origRAF(cb);
+                origRAF((nativeTs) => cb(nativeTs + realtimePerfOffset));
               }
             };
           }
@@ -404,6 +429,35 @@ async function main() {
               }
             }
             return origFbTexLayer.call(this, target, attachment, object, level, layer);
+          };
+        }
+
+        const origFbRb = proto.framebufferRenderbuffer;
+        if (typeof origFbRb === 'function') {
+          proto.framebufferRenderbuffer = function (target, attachment, rbTarget, rb) {
+            if (isColorAttachment(this, attachment)) {
+              recordAttachment(this, target, attachment, null);
+            }
+            return origFbRb.call(this, target, attachment, rbTarget, rb);
+          };
+        }
+
+        const origDeleteFbo = proto.deleteFramebuffer;
+        if (typeof origDeleteFbo === 'function') {
+          proto.deleteFramebuffer = function (fbo) {
+            if (fbo) {
+              const ctxMap = fboAttachments.get(this);
+              const slots = ctxMap?.get(fbo);
+              if (slots) {
+                for (const tex of slots.values()) {
+                  if (tex) {
+                    colorAttachCount.set(tex, Math.max(0, (colorAttachCount.get(tex) || 0) - 1));
+                  }
+                }
+                ctxMap.delete(fbo);
+              }
+            }
+            return origDeleteFbo.call(this, fbo);
           };
         }
 

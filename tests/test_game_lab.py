@@ -156,6 +156,20 @@ class GameLabTests(unittest.TestCase):
                 self.gl.resolve_round_dir(self.lab, bad, allow_best=False)
         self.assertTrue((self.lab / "rounds" / "best" / "start.jpg").is_file())
 
+    def test_validate_capture_gate_fails_closed_without_imaging(self) -> None:
+        base = self.lab / "rounds" / "baseline"
+        base.mkdir(parents=True)
+        write_test_image(base / "start.jpg", (40, 60, 80))
+        orig = self.gl._require_imaging
+        try:
+            def _missing():
+                raise RuntimeError("Pillow and numpy are required")
+            self.gl._require_imaging = _missing
+            failures = self.gl.validate_capture_gate({"shots": [{"name": "start", "file": "start.jpg"}]}, base)
+            self.assertTrue(any("blank-frame validation unavailable" in f for f in failures))
+        finally:
+            self.gl._require_imaging = orig
+
     @unittest.skipUnless(HAS_IMAGING, "requires Pillow and numpy")
     def test_void_check_catches_first_run_and_newly_added_shots(self) -> None:
         # First-run baseline with a black frame
