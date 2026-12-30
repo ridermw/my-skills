@@ -78,9 +78,11 @@ def session_repository(log):
     except OSError:  # only a detail of the report
         return None
     for key in ("repository", "git_root", "cwd"):
-        match = re.search(rf"^{key}:\s*(.+)$", text, re.M)
+        match = re.search(rf"^{key}:[ \t]*(.+)$", text, re.M)
         if match:
-            return match.group(1).strip()
+            value = match.group(1).strip().strip("\"'")
+            if value and value.lower() not in {"null", "none", "~"}:
+                return value
     return None
 
 
@@ -157,8 +159,9 @@ def load_usage(args, known, aliases):
         "sessions": collections.defaultdict(set), "chars": 0, "last": "", "repos": collections.Counter(),
         "described": set()})
     evidence = {"bad_events": 0, "bad_logs": 0, "unknown": set(), "hosts": {}}
+    scout_logs = () if str(args.scout_sessions).lower() == "none" else args.scout_sessions.glob("*/events.jsonl")
     for host, logs in ((CLI, args.home.glob("session-state/*/events.jsonl")),
-                       (SCOUT, args.scout_sessions.glob("*/events.jsonl"))):
+                       (SCOUT, scout_logs)):
         evidence["hosts"][host] = {"sessions": 0, "days": set(), "listings": 0, "loads": []}
         for log in logs:
             read_log(log, host, known, aliases, usage, evidence)

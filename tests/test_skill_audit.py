@@ -560,6 +560,19 @@ class SkillAuditTests(unittest.TestCase):
         for arguments in ([], ["--all"]):
             self.assertIn("nothing to restore", self.run_script("restore", *arguments).stdout)
 
+    def test_empty_repository_metadata_falls_back_to_git_root_and_scout_none_opts_out(self):
+        self.skill("good")
+        self.log(self.home / "session-state", "one", [self.use("good", 1)])
+        (self.home / "session-state/one/workspace.yaml").write_text(
+            "repository:\ngit_root: /work/real-repo\n", encoding="utf-8"
+        )
+        # Even if a local directory named 'none' exists with Scout logs, --scout-sessions none excludes it
+        fake_none = self.root / "none"
+        self.log(fake_none, "s1", [self.prompt("No skills.", 1)])
+        rows = self.audit("--scout-sessions", "none")
+        self.assertEqual(rows["good"]["repos"], ["/work/real-repo"])
+        self.assertNotIn("STOP: Scout", self.report)
+
 
 if __name__ == "__main__":
     unittest.main()
