@@ -33,13 +33,36 @@ def resolve_round_dir(lab_dir: Path, round_name: str, *, allow_best: bool = Fals
         raise ValueError(
             f"Invalid round name {round_name!r}: must be a single name matching [A-Za-z0-9][A-Za-z0-9._-]*."
         )
-    if not allow_best and round_name == "best":
-        raise ValueError("Round name 'best' is reserved; use 'game-lab keep <round>' to promote.")
     rounds_root = (lab_dir / "rounds").resolve()
-    target = (rounds_root / round_name).resolve()
+    raw_target = rounds_root / round_name
+    if raw_target.is_symlink():
+        raise ValueError(f"Round path {round_name!r} must not be a symlink.")
+    target = raw_target.resolve()
     if target.parent != rounds_root:
         raise ValueError(f"Round path {round_name!r} escapes {rounds_root}.")
+    best_resolved = (rounds_root / "best").resolve()
+    if not allow_best and (round_name == "best" or target == best_resolved):
+        raise ValueError("Round name 'best' is reserved; use 'game-lab keep <round>' to promote.")
     return target
+
+
+def validate_shots(shots: list[dict[str, Any]]) -> list[str]:
+    """Normalize and validate shot names, rejecting reserved or colliding names."""
+    seen: dict[str, str] = {}
+    normalized_names: list[str] = []
+    for idx, shot in enumerate(shots):
+        raw = str(shot.get("name") or f"shot-{idx}")
+        norm = re.sub(r"[^a-zA-Z0-9_-]", "_", raw)
+        low = norm.lower()
+        if not norm or low in {"contact-sheet", "diff-sheet"} or low.startswith("diff-"):
+            raise ValueError(f"Reserved or invalid shot name {raw!r} (normalized: {norm!r}).")
+        if low in seen:
+            raise ValueError(
+                f"Colliding shot names {seen[low]!r} and {raw!r} both normalize to {norm!r}."
+            )
+        seen[low] = raw
+        normalized_names.append(norm)
+    return normalized_names
 
 
 def _require_imaging():
@@ -715,6 +738,7 @@ def run_capture_cmd(
     engine: str = "chromium",
     timing_frames: int = 120,
 ) -> tuple[dict[str, Any], int]:
+    validate_shots(shots)
     out_dir.mkdir(parents=True, exist_ok=True)
     _clear_round_artifacts(out_dir)
     shots_file = out_dir / "_shots.json"
@@ -910,6 +934,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         failures.append(f"strictWebgl2 floatTargets > 0: {meta['webgl2']}")
 
     timing = meta.get("timing") or {}
+    if meta.get("profilingErrors"):
+        failures.append(f"profilingErrors: {meta['profilingErrors']}")
+    if int(timing.get("frames", 0)) <= 0 or timing.get("mainFrameProfiled") is False:
+        failures.append(f"main-frame timing measurement missing or incomplete: {timing}")
     max_med = float(cfg.get("maxMedianMs", 16.7))
     max_p95 = float(cfg.get("maxP95Ms", 25.0))
     if timing.get("medianMs", 0) > max_med:

@@ -380,8 +380,24 @@ async function main() {
           return gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
         };
 
-        const isHigh = (gl, fmt) =>
+        const isHighFormat = (gl, fmt) =>
           [gl.RGBA16F, gl.RGBA32F, gl.R16F, gl.R32F, gl.RG16F, gl.RG32F, gl.R11F_G11F_B10F].includes(fmt);
+
+        const isFloatPixelType = (gl, pixelType) =>
+          pixelType === gl.FLOAT || pixelType === gl.HALF_FLOAT || pixelType === 0x8d61;
+
+        const isFloatAllocation = (gl, internalFormat, pixelType) =>
+          isHighFormat(gl, internalFormat) || (pixelType !== undefined && isFloatPixelType(gl, pixelType));
+
+        const extractPixelType = (fn, args) => {
+          if (fn === 'texImage2D') {
+            if (args.length >= 8) return args[7];
+            if (args.length === 6) return args[4];
+          } else if (fn === 'texImage3D') {
+            if (args.length >= 9) return args[8];
+          }
+          return undefined;
+        };
 
         const isColorAttachment = (gl, attachment) => {
           const maxAtt = gl.getParameter(gl.MAX_COLOR_ATTACHMENTS) || 16;
@@ -414,8 +430,9 @@ async function main() {
           proto[fn] = function (...args) {
             const tex = currentTextureForTarget(this, args[0]);
             if (tex) {
-              formats.set(tex, args[2]);
-              if ((colorAttachCount.get(tex) || 0) > 0 && isHigh(this, args[2])) {
+              const floatTex = isFloatAllocation(this, args[2], extractPixelType(fn, args));
+              formats.set(tex, floatTex);
+              if ((colorAttachCount.get(tex) || 0) > 0 && floatTex) {
                 report.floatTargets++;
                 throw new Error('Float color target allocated while attached to framebuffer');
               }
@@ -429,7 +446,7 @@ async function main() {
             recordAttachment(this, target, attachment, object || null);
             if (object) {
               report.targets++;
-              if (isHigh(this, formats.get(object))) {
+              if (formats.get(object) === true) {
                 report.floatTargets++;
                 throw new Error('Float color target attempted without extension');
               }
@@ -444,7 +461,7 @@ async function main() {
               recordAttachment(this, target, attachment, object || null);
               if (object) {
                 report.targets++;
-                if (isHigh(this, formats.get(object))) {
+                if (formats.get(object) === true) {
                   report.floatTargets++;
                   throw new Error('Float layered color target attempted without extension');
                 }
@@ -487,7 +504,7 @@ async function main() {
           const orig = proto[fn];
           proto[fn] = function (...args) {
             const fmt = args[fn === 'renderbufferStorage' ? 1 : 2];
-            if (isHigh(this, fmt)) {
+            if (isHighFormat(this, fmt)) {
               report.floatTargets++;
               throw new Error('Unsupported float renderbuffer');
             }
@@ -502,11 +519,26 @@ async function main() {
       });
     }
 
+    // Validate normalized shot names up front so reserved or colliding names cannot overwrite or bypass checks
+    const seenShotNames = new Map();
+    const validatedShots = shots.map((shot, idx) => {
+      const raw = String(shot.name || `shot-${idx}`);
+      const name = raw.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const low = name.toLowerCase();
+      if (!name || low === 'contact-sheet' || low === 'diff-sheet' || low.startsWith('diff-')) {
+        throw new Error(`Reserved or invalid shot name "${raw}" (normalized: "${name}")`);
+      }
+      if (seenShotNames.has(low)) {
+        throw new Error(`Colliding shot names "${seenShotNames.get(low)}" and "${raw}" both normalize to "${name}"`);
+      }
+      seenShotNames.set(low, raw);
+      return { shot, name };
+    });
+
     await page.goto(targetUrl, { waitUntil: 'load' });
 
     const capturedShots = [];
-    for (const shot of shots) {
-      const name = String(shot.name || `shot-${capturedShots.length}`).replace(/[^a-zA-Z0-9_-]/g, '_');
+    for (const { shot, name } of validatedShots) {
       for (const action of shot.actions || []) {
         await runAction(page, action, opts.fixedStepMs, pageErrors);
       }
@@ -535,32 +567,76 @@ async function main() {
       }
     }
 
-    // Measure unrecorded requestAnimationFrame timing concurrently across all live frames
+    // Measure unrecorded requestAnimationFrame timing concurrently across visible/rendering frames with a hard timeout
     const frameTargetCount = Math.max(10, opts.timingFrames);
-    const liveFrames = page.frames().filter((f) => !f.isDetached());
+    const probeTimeoutMs = Math.max(5000, Math.min(30000, frameTargetCount * 80));
+    const profilingErrors = [];
+
+    const candidateFrames = [];
+    for (const frame of page.frames()) {
+      if (frame.isDetached()) continue;
+      if (frame === page.mainFrame()) {
+        candidateFrames.push(frame);
+        continue;
+      }
+      // Skip hidden or zero-sized child iframes where browsers pause native rAF
+      try {
+        const el = await frame.frameElement();
+        const box = el ? await el.boundingBox() : null;
+        if (!box || box.width < 1 || box.height < 1) continue;
+        const visible = await frame.evaluate(() => document.visibilityState === 'visible');
+        if (!visible) continue;
+        candidateFrames.push(frame);
+      } catch {
+        // detached or inaccessible frame element
+      }
+    }
+
     const perFrameRaw = await Promise.allSettled(
-      liveFrames.map(async (frame) => {
-        const deltas = await frame.evaluate(async (nFrames) => {
-          const out = [];
-          await new Promise((resolve) => {
-            let prev = performance.now();
-            let count = 0;
-            function step(now) {
-              if (count > 0) out.push(now - prev);
-              prev = now;
-              count++;
-              if (count > nFrames) resolve();
-              else requestAnimationFrame(step);
-            }
-            requestAnimationFrame(step);
-          });
-          return out;
-        }, frameTargetCount);
+      candidateFrames.map(async (frame) => {
+        const isMain = frame === page.mainFrame();
+        const url = frame.url();
+        const result = await frame.evaluate(
+          async ({ nFrames, maxMs }) => {
+            const out = [];
+            let timedOut = false;
+            await new Promise((resolve) => {
+              let prev = performance.now();
+              let count = 0;
+              let rafId = 0;
+              const timer = setTimeout(() => {
+                timedOut = true;
+                if (rafId) cancelAnimationFrame(rafId);
+                resolve();
+              }, maxMs);
+              function step(now) {
+                if (timedOut) return;
+                if (count > 0) out.push(now - prev);
+                prev = now;
+                count++;
+                if (count > nFrames) {
+                  clearTimeout(timer);
+                  resolve();
+                } else {
+                  rafId = requestAnimationFrame(step);
+                }
+              }
+              rafId = requestAnimationFrame(step);
+            });
+            return { deltas: out, timedOut };
+          },
+          { nFrames: frameTargetCount, maxMs: probeTimeoutMs }
+        );
+        if (result.timedOut && result.deltas.length === 0) {
+          throw new Error(`rAF timing probe timed out after ${probeTimeoutMs}ms with 0 frames (${url})`);
+        }
+        const deltas = result.deltas;
         const s = [...deltas].sort((a, b) => a - b);
         return {
-          url: frame.url(),
-          isMain: frame === page.mainFrame(),
+          url,
+          isMain,
           frames: deltas.length,
+          timedOut: result.timedOut,
           medianMs: percentile(s, 0.5),
           p95Ms: percentile(s, 0.95),
           p99Ms: percentile(s, 0.99),
@@ -569,9 +645,26 @@ async function main() {
         };
       })
     );
-    const perFrame = perFrameRaw
-      .filter((r) => r.status === 'fulfilled' && r.value.frames > 0)
-      .map((r) => r.value);
+
+    const perFrame = [];
+    for (let i = 0; i < perFrameRaw.length; i++) {
+      const r = perFrameRaw[i];
+      const frame = candidateFrames[i];
+      const isMain = frame === page.mainFrame();
+      if (r.status === 'fulfilled') {
+        if (r.value.frames > 0) perFrame.push(r.value);
+        else if (isMain) profilingErrors.push(`Main-frame timing probe recorded 0 frames (${frame.url()})`);
+      } else {
+        if (isMain || !frame.isDetached()) {
+          profilingErrors.push(`Timing probe failed (${frame.url()}): ${String(r.reason?.message || r.reason)}`);
+        }
+      }
+    }
+
+    const mainFrameProfiled = perFrame.some((f) => f.isMain && f.frames > 0);
+    if (!mainFrameProfiled && !profilingErrors.some((e) => e.includes('Main-frame'))) {
+      profilingErrors.push('Main-frame timing measurement did not complete');
+    }
 
     // Gate on the worst (highest) cadence across all profiled frames so slow iframes cannot hide behind a fast parent
     const timingSummary = {
@@ -582,6 +675,7 @@ async function main() {
       maxMs: perFrame.length ? Math.max(...perFrame.map((f) => f.maxMs)) : 0,
       lateFramesOver20ms: perFrame.length ? Math.max(...perFrame.map((f) => f.lateFramesOver20ms)) : 0,
       framesProfiled: perFrame.length,
+      mainFrameProfiled,
       perFrame,
       viewport: `${opts.width}x${opts.height}`,
       note: 'Local machine headless measurement, not a guaranteed frame rate on all devices.',
@@ -618,13 +712,14 @@ async function main() {
       consoleErrors: [...new Set(consoleErrors)].slice(0, 20),
       consoleWarnings: [...new Set(consoleWarnings)].slice(0, 10),
       pageErrors: [...new Set(pageErrors)].slice(0, 20),
+      profilingErrors: [...new Set(profilingErrors)].slice(0, 20),
       externalRequests: [...new Set(externalRequests)].slice(0, 20),
     };
 
     await fs.writeFile(path.join(opts.outDir, 'timing.json'), JSON.stringify(timingSummary, null, 2));
     await fs.writeFile(path.join(opts.outDir, 'capture.json'), JSON.stringify(captureMeta, null, 2));
     process.stdout.write(JSON.stringify(captureMeta, null, 2) + '\n');
-    if (opts.strictWebgl2 && webgl2Stats && webgl2Stats.floatTargets > 0) {
+    if ((opts.strictWebgl2 && webgl2Stats && webgl2Stats.floatTargets > 0) || profilingErrors.length > 0) {
       process.exitCode = 2;
     }
   } finally {

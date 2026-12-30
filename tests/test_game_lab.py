@@ -149,12 +149,22 @@ class GameLabTests(unittest.TestCase):
         r1.mkdir(parents=True)
         write_test_image(r1 / "start.jpg", (50, 70, 90))
         self.gl.promote_best(self.lab, "r1", self.root)
-        for bad in ("best", "..", "../escape", "/tmp/evil", "a/b"):
+        # Also create an in-lab symlink alias -> best
+        (self.lab / "rounds" / "alias").symlink_to("best", target_is_directory=True)
+        for bad in ("best", "alias", "..", "../escape", "/tmp/evil", "a/b"):
             with self.assertRaises(ValueError):
                 self.gl.promote_best(self.lab, bad, self.root)
             with self.assertRaises(ValueError):
                 self.gl.resolve_round_dir(self.lab, bad, allow_best=False)
         self.assertTrue((self.lab / "rounds" / "best" / "start.jpg").is_file())
+
+    def test_validate_shots_rejects_reserved_and_colliding_names(self) -> None:
+        self.assertEqual(self.gl.validate_shots([{"name": "start"}, {"name": "valve-1"}]), ["start", "valve-1"])
+        for reserved in ("contact-sheet", "diff-sheet", "diff-start", "DIFF-foo"):
+            with self.assertRaises(ValueError):
+                self.gl.validate_shots([{"name": reserved}])
+        with self.assertRaises(ValueError):
+            self.gl.validate_shots([{"name": "a.b"}, {"name": "a/b"}])
 
     def test_validate_capture_gate_fails_closed_without_imaging(self) -> None:
         base = self.lab / "rounds" / "baseline"
