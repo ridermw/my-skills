@@ -229,6 +229,27 @@ class GameLabTests(unittest.TestCase):
         self.assertFalse((rounds / "r3" / "raw.png").exists())  # raw PNG bloat pruned
         self.assertGreater(res["freedBytes"], 4000)
 
+    def test_prune_skips_symlinked_round_directories_and_files(self) -> None:
+        rounds = self.lab / "rounds"
+        rounds.mkdir(parents=True)
+        outside = self.root / "outside-assets"
+        outside.mkdir()
+        keep_png = outside / "precious.png"
+        keep_png.write_bytes(b"\x89PNG" + b"1" * 2048)
+
+        # Symlinked round dir pointing outside the lab
+        (rounds / "linked-round").symlink_to(outside, target_is_directory=True)
+        # Real surviving round with a symlinked subdir and symlinked PNG
+        r1 = rounds / "r1"
+        r1.mkdir()
+        (r1 / "linked-sub").symlink_to(outside, target_is_directory=True)
+        (r1 / "alias.png").symlink_to(keep_png)
+
+        self.gl.prune_lab(self.lab, keep_last=2)
+        self.assertTrue(keep_png.is_file())
+        self.assertTrue((rounds / "linked-round").is_symlink())
+        self.assertTrue((r1 / "alias.png").is_symlink())
+
     def test_pack_showcase(self) -> None:
         for name, box in [("baseline", (10, 10, 40, 40)), ("r1", (40, 40, 120, 100))]:
             d = self.lab / "rounds" / name

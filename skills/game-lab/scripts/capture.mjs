@@ -133,21 +133,31 @@ async function launchBrowser(pw, engine) {
   return await launcher.launch({ headless: true });
 }
 
-async function stepFramesAllFrames(page, frames, dt, fixedStepMs) {
+async function stepFramesAllFrames(page, frames, dt, fixedStepMs, pageErrors) {
   if (fixedStepMs > 0) {
     for (let i = 0; i < frames; i++) {
       for (const frame of page.frames()) {
+        if (frame.isDetached()) continue;
         try {
-          await frame.evaluate(
+          const errs = await frame.evaluate(
             async (stepDt) => {
               if (typeof window.__gameLabStep === 'function') {
-                await window.__gameLabStep(1, stepDt);
+                return await window.__gameLabStep(1, stepDt);
               }
+              return [];
             },
             dt
           );
-        } catch {
-          // ignore detached or cross-origin frame
+          if (Array.isArray(errs)) {
+            for (const msg of errs) pageErrors.push(String(msg));
+          }
+        } catch (err) {
+          if (!frame.isDetached()) {
+            const msg = String(err?.message || err);
+            if (!/Execution context was destroyed|Frame was detached/i.test(msg)) {
+              pageErrors.push(`rAF step error (${frame.url()}): ${msg}`);
+            }
+          }
         }
       }
     }
@@ -160,12 +170,12 @@ async function stepFramesAllFrames(page, frames, dt, fixedStepMs) {
   }
 }
 
-async function stepVirtualClock(page, ms, stepMs) {
+async function stepVirtualClock(page, ms, stepMs, pageErrors) {
   const frames = Math.max(1, Math.round(ms / stepMs));
-  await stepFramesAllFrames(page, frames, stepMs, stepMs);
+  await stepFramesAllFrames(page, frames, stepMs, stepMs, pageErrors);
 }
 
-async function runAction(page, action, fixedStepMs) {
+async function runAction(page, action, fixedStepMs, pageErrors) {
   if (action.click) {
     await page.locator(action.click).first().click();
   } else if (action.press) {
@@ -175,10 +185,16 @@ async function runAction(page, action, fixedStepMs) {
   } else if (action.up) {
     await page.keyboard.up(action.up);
   } else if (typeof action.stepFrames === 'number' && action.stepFrames > 0) {
-    await stepFramesAllFrames(page, action.stepFrames, fixedStepMs > 0 ? fixedStepMs : 16.6667, fixedStepMs);
+    await stepFramesAllFrames(
+      page,
+      action.stepFrames,
+      fixedStepMs > 0 ? fixedStepMs : 16.6667,
+      fixedStepMs,
+      pageErrors
+    );
   } else if (typeof action.waitMs === 'number') {
     if (fixedStepMs > 0) {
-      await stepVirtualClock(page, action.waitMs, fixedStepMs);
+      await stepVirtualClock(page, action.waitMs, fixedStepMs, pageErrors);
     } else {
       await page.waitForTimeout(action.waitMs);
     }
@@ -288,16 +304,22 @@ async function main() {
             };
             window.__gameLabStep = async (frames, dt) => {
               const step = dt || fixedStepMs;
+              const stepErrors = [];
               for (let i = 0; i < frames; i++) {
                 virtualNow += step;
                 const batch = [...queue.entries()];
                 queue.clear();
                 for (const [, cb] of batch) {
-                  cb(virtualNow);
+                  try {
+                    cb(virtualNow);
+                  } catch (err) {
+                    stepErrors.push(String(err?.stack || err?.message || err));
+                  }
                 }
                 // Yield microtasks and a macrotask turn so async rAF loops can reschedule
                 await new Promise((resolve) => origSetTimeout(resolve, 0));
               }
+              return stepErrors;
             };
             window.__gameLabRealtime = () => {
               if (mode === 'realtime') return;
@@ -486,11 +508,11 @@ async function main() {
     for (const shot of shots) {
       const name = String(shot.name || `shot-${capturedShots.length}`).replace(/[^a-zA-Z0-9_-]/g, '_');
       for (const action of shot.actions || []) {
-        await runAction(page, action, opts.fixedStepMs);
+        await runAction(page, action, opts.fixedStepMs, pageErrors);
       }
       if (shot.waitMs) {
         if (opts.fixedStepMs > 0) {
-          await stepVirtualClock(page, shot.waitMs, opts.fixedStepMs);
+          await stepVirtualClock(page, shot.waitMs, opts.fixedStepMs, pageErrors);
         } else {
           await page.waitForTimeout(shot.waitMs);
         }
@@ -513,33 +535,54 @@ async function main() {
       }
     }
 
-    // Measure unrecorded requestAnimationFrame timing
-    const timing = await page.evaluate(async (nFrames) => {
-      const deltas = [];
-      await new Promise((resolve) => {
-        let prev = performance.now();
-        let count = 0;
-        function step(now) {
-          if (count > 0) deltas.push(now - prev);
-          prev = now;
-          count++;
-          if (count > nFrames) resolve();
-          else requestAnimationFrame(step);
-        }
-        requestAnimationFrame(step);
-      });
-      return deltas;
-    }, Math.max(10, opts.timingFrames));
+    // Measure unrecorded requestAnimationFrame timing concurrently across all live frames
+    const frameTargetCount = Math.max(10, opts.timingFrames);
+    const liveFrames = page.frames().filter((f) => !f.isDetached());
+    const perFrameRaw = await Promise.allSettled(
+      liveFrames.map(async (frame) => {
+        const deltas = await frame.evaluate(async (nFrames) => {
+          const out = [];
+          await new Promise((resolve) => {
+            let prev = performance.now();
+            let count = 0;
+            function step(now) {
+              if (count > 0) out.push(now - prev);
+              prev = now;
+              count++;
+              if (count > nFrames) resolve();
+              else requestAnimationFrame(step);
+            }
+            requestAnimationFrame(step);
+          });
+          return out;
+        }, frameTargetCount);
+        const s = [...deltas].sort((a, b) => a - b);
+        return {
+          url: frame.url(),
+          isMain: frame === page.mainFrame(),
+          frames: deltas.length,
+          medianMs: percentile(s, 0.5),
+          p95Ms: percentile(s, 0.95),
+          p99Ms: percentile(s, 0.99),
+          maxMs: s.length ? Number(s[s.length - 1].toFixed(2)) : 0,
+          lateFramesOver20ms: deltas.filter((d) => d > 20.5).length,
+        };
+      })
+    );
+    const perFrame = perFrameRaw
+      .filter((r) => r.status === 'fulfilled' && r.value.frames > 0)
+      .map((r) => r.value);
 
-    const sorted = [...timing].sort((a, b) => a - b);
-    const lateCount = timing.filter((d) => d > 20.5).length;
+    // Gate on the worst (highest) cadence across all profiled frames so slow iframes cannot hide behind a fast parent
     const timingSummary = {
-      frames: timing.length,
-      medianMs: percentile(sorted, 0.5),
-      p95Ms: percentile(sorted, 0.95),
-      p99Ms: percentile(sorted, 0.99),
-      maxMs: sorted.length ? Number(sorted[sorted.length - 1].toFixed(2)) : 0,
-      lateFramesOver20ms: lateCount,
+      frames: perFrame.length ? Math.min(...perFrame.map((f) => f.frames)) : 0,
+      medianMs: perFrame.length ? Math.max(...perFrame.map((f) => f.medianMs)) : 0,
+      p95Ms: perFrame.length ? Math.max(...perFrame.map((f) => f.p95Ms)) : 0,
+      p99Ms: perFrame.length ? Math.max(...perFrame.map((f) => f.p99Ms)) : 0,
+      maxMs: perFrame.length ? Math.max(...perFrame.map((f) => f.maxMs)) : 0,
+      lateFramesOver20ms: perFrame.length ? Math.max(...perFrame.map((f) => f.lateFramesOver20ms)) : 0,
+      framesProfiled: perFrame.length,
+      perFrame,
       viewport: `${opts.width}x${opts.height}`,
       note: 'Local machine headless measurement, not a guaranteed frame rate on all devices.',
     };

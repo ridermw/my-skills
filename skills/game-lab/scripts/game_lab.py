@@ -529,7 +529,7 @@ def prune_lab(lab_dir: Path, keep_last: int = 2) -> dict[str, Any]:
 
     candidates = [
         p for p in rounds_dir.iterdir()
-        if p.is_dir() and p.name not in protected
+        if p.is_dir() and not p.is_symlink() and p.name not in protected
     ]
     candidates.sort(key=lambda p: p.stat().st_mtime)
     to_remove = candidates[:-keep_last] if keep_last > 0 else candidates
@@ -539,9 +539,11 @@ def prune_lab(lab_dir: Path, keep_last: int = 2) -> dict[str, Any]:
     removed_files = 0
 
     for d in to_remove:
-        for f in d.rglob("*"):
-            if f.is_file():
-                freed += f.stat().st_size
+        for root_str, _, filenames in os.walk(d, followlinks=False):
+            for fname in filenames:
+                f = Path(root_str) / fname
+                if not f.is_symlink():
+                    freed += f.stat().st_size
                 removed_files += 1
         shutil.rmtree(d)
         removed_dirs.append(d.name)
@@ -549,13 +551,17 @@ def prune_lab(lab_dir: Path, keep_last: int = 2) -> dict[str, Any]:
     # Also prune raw bulky media (.png, .mp4, .webm) inside non-protected surviving folders
     bloat_exts = {".png", ".mp4", ".webm"}
     for d in rounds_dir.iterdir():
-        if not d.is_dir() or d.name in {"baseline", "best"}:
+        if not d.is_dir() or d.is_symlink() or d.name in protected:
             continue
-        for f in d.rglob("*"):
-            if f.is_file() and f.suffix.lower() in bloat_exts:
-                freed += f.stat().st_size
-                f.unlink()
-                removed_files += 1
+        for root_str, dirs, filenames in os.walk(d, followlinks=False):
+            # Never descend into symlinked subdirectories
+            dirs[:] = [sub for sub in dirs if not (Path(root_str) / sub).is_symlink()]
+            for fname in filenames:
+                f = Path(root_str) / fname
+                if not f.is_symlink() and f.suffix.lower() in bloat_exts:
+                    freed += f.stat().st_size
+                    f.unlink()
+                    removed_files += 1
 
     return {
         "keptProtected": sorted(protected),
