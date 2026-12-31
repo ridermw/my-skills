@@ -30,7 +30,10 @@ def add_commands(sub):
     start.add_argument("--reserve", type=float, default=.15, help="Fraction of original time and budget (0.15)")
     start.add_argument("--rubric", default=RUBRIC, help="Ordered comma-separated categories: " + RUBRIC)
     actions.add_parser("status", help="Recalculate constraints against current UTC")
-    actions.add_parser("resume", help="Recheck constraints without resetting the clock")
+    actions.add_parser("resume", help="Recheck constraints and return the current handoff")
+    note = actions.add_parser("note", help="Update unresolved regressions or remaining opportunities for handoff")
+    note.add_argument("--regressions")
+    note.add_argument("--opportunities")
     actions.add_parser("finalize", help="Enter integration and packaging early")
     actions.add_parser("verify", help="Repeat the full gate on the unchanged integrated build during finalization")
     usage = actions.add_parser("usage", help="Supply cumulative usage, not deltas")
@@ -140,15 +143,20 @@ def new_session(args, cfg, now):
 def update_usage(state, args, now):
     if args.observed is None and args.estimated is None:
         raise ValueError("Provide --observed or --estimated")
+    at = instant(args.at) if args.at else now
+    if at > now or at < instant(state["observedAt"] or state["started"]):
+        raise ValueError("Out-of-order observation")
     if args.observed is not None:
-        at = instant(args.at) if args.at else now
-        if at > now or at < instant(state["observedAt"] or state["started"]):
-            raise ValueError("Out-of-order observation")
         if number(args.observed, "usage") < (state["observed"] or 0):
             raise ValueError("Cumulative usage cannot decrease")
         state.update(observed=args.observed, observedAt=utc(at))
     if args.estimated is not None:
         state["estimated"] = number(args.estimated, "estimate")
+    # The active campaign is context, not attribution of a cumulative session counter.
+    state.setdefault("usageHistory", []).append({
+        "at": utc(at), "campaign": (active(state) or {}).get("id"), "unit": state["unit"],
+        "observed": args.observed, "estimated": args.estimated,
+    })
 
 
 def start_campaign(state, args, now, limits):
@@ -185,6 +193,8 @@ def close_campaign(state, now, outcome, reason, opportunities):
     campaign.update(outcome=outcome, reason=required(reason, "reason"), opportunities=opportunities,
                     ended=utc(now), seconds=(now - instant(campaign["started"])).total_seconds(),
                     integrated=state["integrated"])
+    if opportunities:
+        state["opportunities"] = opportunities
     for record in state["candidates"].values():
         if record["campaign"] == campaign["id"] and record["status"] in ("pending", "experiment", "scored", "accepted"):
             record.update(status="rejected", reason="Not integrated: " + reason)
@@ -301,6 +311,7 @@ def new_round(gl, lab, state, args, cfg):
         number(timing.get(key), key)
     state["candidates"][args.round] = {
         "campaign": campaign["id"] if campaign else None, "base": base,
+        "approach": args.approach or args.round,
         "target": str(target), "sha256": build, "digest": evidence_digest(gl, path),
         "timing": {k: timing[k] for k in ("frames", "medianMs", "p95Ms", "p99Ms") if k in timing},
         "failures": failures, "status": "rejected" if failures else "pending",
@@ -450,7 +461,24 @@ def finish(gl, state, args, now, decision):
     if active(state):
         close_campaign(state, now, "abandoned", evidence, args.opportunities)
     state.update(finished=utc(now), reason=args.reason, finishEvidence=evidence,
-                 opportunities=args.opportunities, regressions=args.regressions)
+                 opportunities=args.opportunities or state.get("opportunities", ""),
+                 regressions=args.regressions or state.get("regressions", ""))
+
+
+def handoff(state, lab):
+    campaign = state["campaigns"][-1] if state["campaigns"] else {}
+    build = state["candidates"].get(state["integrated"], {})
+    experiments = {}
+    for name, item in state["candidates"].items():
+        if item["campaign"] == campaign.get("id"):
+            experiments[name] = {"approach": item.get("approach", name), "status": item["status"],
+                                 "reason": item["reason"], "evidence": item.get("review", {}).get("evidence"),
+                                 "regressions": item.get("comparison", {}).get("regressions", [])}
+    return {"history": str((lab / "session.json").resolve()), "campaign": campaign,
+            "build": {k: build[k] for k in ("target", "artifact", "sha256", "reason") if k in build},
+            "experiments": experiments, "regressions": state.get("regressions"),
+            "opportunities": state.get("opportunities") or next(
+                (c["opportunities"] for c in reversed(state["campaigns"]) if c.get("opportunities")), None)}
 
 
 def execute(gl, lab, state, args, now, cfg):
@@ -461,6 +489,12 @@ def execute(gl, lab, state, args, now, cfg):
     if args.cmd == "session":
         if args.action == "usage":
             update_usage(state, args, now)
+        elif args.action == "note":
+            if args.regressions is None and args.opportunities is None:
+                raise ValueError("Supply --regressions or --opportunities")
+            for key in ("regressions", "opportunities"):
+                if getattr(args, key) is not None:
+                    state[key] = required(getattr(args, key), key)
         elif args.action == "finish":
             finish(gl, state, args, now, decision)
         elif args.action == "verify":
@@ -507,7 +541,7 @@ def dispatch(args, gl, clock):
         state = gl.load_json(path)
         action = getattr(args, "action", "")
         if not path.exists() and args.cmd not in ("session", "campaign", "candidate"):
-            if any(getattr(args, key, None) is not None for key in ("evidence", "metrics", "artifact", "reason", "disclosure")) or getattr(args, "experiment", False):
+            if any(getattr(args, key, None) is not None for key in ("evidence", "metrics", "artifact", "reason", "disclosure", "approach")) or getattr(args, "experiment", False):
                 raise ValueError("Start a session first")
             return args.func(args)
         now = instant(utc(clock()))
@@ -530,7 +564,7 @@ def dispatch(args, gl, clock):
                 raise ValueError("Write diff output outside session evidence")
             return args.func(args)
         if args.cmd == "pack":
-            result = pack(gl, lab, state, args, now)
+            result = pack(gl, lab, state, args)
         elif args.cmd == "prune":
             result = gl.prune_lab(lab, args.keep_last, preserve=protected(state))
         elif state.get("finished"):
@@ -559,5 +593,7 @@ def dispatch(args, gl, clock):
             gl.save_json(path, state)
             if summary:
                 result.update(summary)
+        if action == "resume":
+            result["handoff"] = handoff(state, lab)
         print(json.dumps(result, indent=2))
         return int(result.get("passed") is False)

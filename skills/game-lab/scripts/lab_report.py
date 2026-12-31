@@ -5,7 +5,7 @@ from __future__ import annotations
 from html import escape
 from pathlib import Path
 
-from lab_policy import compare, constraints, instant
+from lab_policy import category_losses, compare, constraints, evidence_kinds, instant
 
 
 def table(headers, rows):
@@ -43,6 +43,20 @@ def render(report):
     html += "<h2>Category change</h2><p>Median change from original to integrated. Unmatched or disputed: " + escape(
         ", ".join(report["uncertain"]) or "none") + "</p>" + table(
             ["Category", "Delta"], report["categoryDelta"].items())
+    if report["categoryRegressions"]:
+        html += "<h2>Category regressions</h2><p>Against each candidate's base, including rejected attempts.</p>" + table(
+            ["Round", "Base", "Category", "Delta"],
+            ((name, report["candidates"][name]["base"], key, delta)
+             for name, losses in report["categoryRegressions"].items() for key, delta in losses.items()))
+    for name, record in report["candidates"].items():
+        uncertain = record.get("comparison", {}).get("uncertain")
+        if uncertain:
+            html += f"<p>{escape(name)}: Unmatched or disputed: {escape(', '.join(uncertain))}</p>"
+    html += "<h2>Reviewer evidence</h2>" + table(
+        ["Round", "Reviewer", "Reported observations"],
+        ((name, reviewer, ", ".join(sorted(evidence_kinds(refs))))
+         for name, record in report["candidates"].items()
+         for reviewer, refs in record.get("review", {}).get("evidence", {}).items()))
     html += "<h2>Builds and performance</h2>" + table(
         ["Round", "Disposition", "Reason", "Median / p95 ms", "Lab evidence", "Artifact"],
         ((name, r["status"], r["reason"], f'{r["timing"]["medianMs"]} / {r["timing"]["p95Ms"]}',
@@ -53,7 +67,7 @@ def render(report):
     return html + '<p>Detailed measurements and reviewer references: <a href="morning.json">morning.json</a></p></section>'
 
 
-def pack(gl, lab, state, args, now):
+def pack(gl, lab, state, args):
     from lab_session import build_digest, verified_dir
 
     out = Path(args.out) if args.out else lab / "showcase"
@@ -68,7 +82,8 @@ def pack(gl, lab, state, args, now):
         raise ValueError("Choose a showcase directory outside round evidence")
     if out.is_symlink() or (out.exists() and any(child.is_symlink() for child in out.iterdir())):
         raise ValueError("Unsafe showcase symlink")
-    end = instant(state["finished"]) if state.get("finished") else now
+    as_of = state.get("finished") or state["updated"]
+    end = instant(as_of)
     limits = constraints(state, end)
     records = state["candidates"]
     for name, record in records.items():
@@ -88,7 +103,13 @@ def pack(gl, lab, state, args, now):
     change = {"categoryDelta": {}, "uncertain": state["rubric"]}
     if state["integrated"]:
         change = compare(records[state["baseline"]], records[state["integrated"]], state["rubric"], state["plateauDelta"])
-    report = dict(state, constraints=limits, categoryDelta=change["categoryDelta"], uncertain=change["uncertain"],
+    losses = {}
+    for name, record in records.items():
+        dropped = category_losses(record.get("comparison", {}).get("categoryDelta", {}))
+        if dropped:
+            losses[name] = dropped
+    report = dict(state, asOf=as_of, constraints=limits, categoryRegressions=losses,
+                  categoryDelta=change["categoryDelta"], uncertain=change["uncertain"],
                   elapsedSeconds=(end - instant(state["started"])).total_seconds(),
                   earlySeconds=max(0, limits["remainingSeconds"]) if state.get("finished") and state["deadline"] else None,
                   finalizationSeconds=(end - instant(state["finalizing"])).total_seconds() if state.get("finalizing") else 0,

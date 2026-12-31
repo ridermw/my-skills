@@ -51,11 +51,12 @@ lab campaign start movement --objective 'Responsive traversal' --hypothesis 'Buf
   --impact 'Fewer missed ledges' --targets animation,fun --estimate 90m
 # Implement and build; check status again after interruptions.
 lab session status
-lab run jump1
+lab run jump1 --approach 'Buffer one jump just before touchdown'
 review jump1
 # Only if justified by the gate, input route and reviews:
 integrate jump1 'Fewer missed jumps; controls and timing passed'
 lab campaign end --outcome completed --reason 'Input goal met' --opportunities 'Explore new paths'
+lab session note --regressions 'None observed on the test route' --opportunities 'Try a hillside shortcut'
 lab prune --keep-last 2
 lab session resume
 # Repeat the campaign block with the highest-value feasible new hypothesis.
@@ -81,14 +82,17 @@ Read `decision`, `reason`, `evidence`, `next`, `sessionMayContinue` and `constra
 
 For budgets, `session usage --observed 120 --at 2027-01-01T01:00:00Z` records **cumulative session** units, not deltas. Omit `--at` only for a current reading. An optional `--estimated` total never replaces measured usage. Unknown or stale (`--fresh-for 30m`) blocks work; never invent zero. Use authorized aggregate counters only. No provider access, private logs or billing enforcement; launcher credit caps may be soft.
 
+For handoff, update `session note` as issues change. A fresh agent starts with `session resume`: read the live constraints and decision, recorded build path and hash, latest objective, experiments, rejections and open work. Verify the artifact before use. Follow `handoff.history` into `session.json` only for earlier campaigns or more detail. `usageHistory` holds timestamped totals, **not** charges to the active campaign; future role, model and token-category breakdowns belong alongside these observations, not in budget arithmetic.
+
 ## Evidence and Council of Three
 
 - Use three fresh independent reviewers for substantial candidates, milestones and final acceptance. Prefer different frontier families and complementary craft, gameplay and engineering expertise. Every reviewer scores **every** category, in rubric order, 0–10 or `null` for unassessed. Never invent reviewers. `--disclosure` explains fewer than three for probes; integration requires three. Small probes can just use `capture`.
-- Default order: intended-style fidelity, visual fidelity, lighting, materials/textures, environmental detail, effects, animation, physics, sound design, immersion, gameplay enjoyment, art direction, performance, wow. See `session start --help` for exact keys. Scores map actual reviewer IDs to arrays; references map the same IDs to evidence strings. Keep compact sheets and timing/diff JSON in short-lived review contexts, not raw frames in the parent.
+- Default order: intended-style fidelity, visual fidelity, lighting, materials/textures, environmental detail, effects, animation, physics, sound design, immersion, gameplay enjoyment, art direction, performance, wow. See `session start --help` for exact keys. Scores map reviewer IDs to arrays. Keep sheets and timing/diff JSON in short-lived review contexts, not raw frames in the parent.
+- Record what each reviewer actually experienced, not what was available. Example reference entry: `{"r1":[{"kind":"frame_sequence","ref":"walk.jpg"}]}`. Other kinds: `screenshot`, `contact_sheet`, `video_playback`, `waveform`, `listening`, `interactive`, `human_playtest`, `measurement`. Legacy strings mean unspecified. Use `null` for `animation` without actual playback (`video_playback`) or interactive traversal (`interactive`), and for `sound` without `listening`. A chronological sheet proves neither. Apply the same discipline to custom categories; the CLI checks declarations, not media consumption.
 - A staged screenshot is not traversal. Supply `score ... --metrics '{"tutorial.waitMs":{"value":280,"max":500,"step":-100,"kind":"input","evidence":"route-1 trace"}}'`. Stable scenario/unit keys, same `kind` (`staged`, `scripted`, `input`, `human`), optional signed meaningful `step` and hard `min`/`max`. Repeat gates every round. Neither scripted success nor a model judgment proves fun. Decoded waveform analysis is not listening.
 - The session fixes the rubric and capture config. Targeted median, overall mean/median or objective gains can prevent a plateau. Missing targets, fewer than two samples or a spread of four points break comparability. A two-point category loss or adverse metric step blocks integration. Default plateau: two comparable gains below 0.5; at three rounds the campaign cap takes precedence.
 - `candidate accept NAME --reason ...` can record a preferred candidate separately. `keep` checks unchanged gated bytes, evidence and an independent matching artifact; preserve all runtime dependencies and source separately. A screenshot, dirty HEAD or hash alone cannot restore a game. No automatic restore. Use unique round names; after interruption resume, retry an uncommitted score or promotion, or run under a fresh name. A busy lab rejects concurrent writers.
-- `.game-lab/night/session.json` retains summaries. Pruning protects original, active and integrated evidence plus recent rounds. `pack` writes offline `showcase/Start.html`, `morning.json` and checksums. Missing evidence is flagged. Inspect local paths and reviewer references before sharing.
+- Pruning protects original, active and integrated evidence plus recent rounds. `pack` uses the last persisted timestamp and observations, rechecks evidence availability and writes offline `showcase/Start.html`, `morning.json` and checksums without inference. Check category losses and missing coverage separately from the mean. Inspect local paths and reviewer references before sharing.
 
 ## Standard CLI quick reference
 

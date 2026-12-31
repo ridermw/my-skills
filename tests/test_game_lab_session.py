@@ -172,6 +172,90 @@ class Sessions(unittest.TestCase):
         self.score("a", 6)
         self.assertEqual(self.state()["timeline"], before)
 
+    def test_resume_carries_build_opportunities_and_rejected_approach(self):
+        self.start()
+        self.cli("run", "a", "--approach", "longer stride")
+        self.score("a", 5, "--experiment")
+        self.cli("candidate", "reject", "a", "--reason", "foot slide")
+        self.cli("session", "note", "--regressions", "ledge pop", "--opportunities", "test slopes")
+        self.cli("session", "usage", "--observed", "6")
+        self.cli("session", "usage", "--estimated", "8")
+        self.now += timedelta(hours=2)
+        result = self.cli("session", "resume")
+        brief = result["handoff"]
+        self.assertEqual(brief["campaign"]["hypothesis"], "try motion")
+        self.assertEqual(brief["build"]["artifact"], str((self.root / "baseline.html").resolve()))
+        self.assertEqual(brief["build"]["sha256"], self.state()["candidates"]["baseline"]["sha256"])
+        self.assertEqual(brief["experiments"]["a"]["approach"], "longer stride")
+        self.assertEqual(brief["experiments"]["a"]["reason"], "foot slide")
+        self.assertIn("evidence", brief["experiments"]["a"])
+        self.assertEqual(brief["regressions"], "ledge pop")
+        self.assertEqual(brief["opportunities"], "test slopes")
+        self.assertEqual(result["constraints"]["usage"], "stale")
+        events = self.state()["usageHistory"]
+        self.assertEqual([(e["campaign"], e["observed"], e["estimated"]) for e in events],
+                         [("motion", 6, None), ("motion", None, 8)])
+        self.cli("session", "finish", "--reason", "blocked", "--evidence", "needs device")
+        self.cli("pack")
+        self.assertEqual(gl.load_json(self.lab / "showcase/morning.json")["regressions"], "ledge pop")
+
+    def test_frames_are_not_playback_and_waveforms_are_not_listening(self):
+        self.cli("session", "start", "--mode", "overnight", "--duration", "8h",
+                 "--rubric", "environment,animation,sound")
+        self.cli("run", "baseline")
+        refs = {"a": [{"kind": k, "ref": k + ".data"} for k in
+                      ("screenshot", "contact_sheet", "frame_sequence", "waveform")],
+                "b": [{"kind": "video_playback", "ref": "run.mp4"}],
+                "c": [{"kind": k, "ref": "test"} for k in ("interactive", "listening", "human_playtest")]}
+        scores = {"a": [4, 8, 7], "b": [4, 8, None], "c": [4, 8, 7]}
+
+        def submit(name, **kwargs):
+            return self.cli("score", name, "--scores", json.dumps(scores),
+                            "--evidence", json.dumps(refs), **kwargs)
+
+        submit("baseline", error="animation")
+        scores["a"][1] = None
+        submit("baseline", error="sound")
+        scores["a"][2] = None
+        submit("baseline")
+        self.keep("baseline")
+        self.campaign("environment")
+        self.cli("run", "pretty")
+        scores.update(a=[10, None, None], b=[10, 5, None], c=[10, 5, 7])
+        result = submit("pretty")
+        self.assertGreater(result["overallMean"], 6)
+        self.assertEqual(result["decision"], "recommend_restore_best")
+        self.assertEqual(result["evidence"]["categoryRegressions"], {"animation": -3})
+        self.keep("pretty", error="regression")
+        self.cli("candidate", "reject", "pretty", "--reason", "slide")
+        self.cli("session", "finish", "--reason", "user", "--evidence", "stop")
+        with patch.object(gl, "utc_now", return_value="first"):
+            self.cli("pack")
+        folder = self.lab / "showcase"
+        report = gl.load_json(folder / "morning.json")
+        self.assertEqual(report["categoryRegressions"]["pretty"], {"animation": -3})
+        self.assertEqual(report["candidates"]["pretty"]["review"]["evidence"], refs)
+        page = (folder / "Start.html").read_text()
+        for label in ("Category regressions", "frame_sequence", "video_playback", "listening", "animation"):
+            self.assertIn(label, page)
+        with patch.object(gl, "utc_now", return_value="later"):
+            self.cli("pack")
+        self.assertEqual((folder / "Start.html").read_text(), page)
+
+    def test_lost_animation_coverage_is_visible_when_scenery_improves(self):
+        self.cli("session", "start", "--mode", "overnight", "--duration", "8h", "--rubric", "environment,animation")
+        for name, scores, kind in [("baseline", [4, 8], "video_playback"), ("stills", [10, None], "contact_sheet")]:
+            self.cli("run", name)
+            self.cli("score", name, "--scores", json.dumps({k: scores for k in "abc"}),
+                     "--evidence", json.dumps({k: [{"kind": kind, "ref": "route"}] for k in "abc"}))
+            if name == "baseline":
+                self.keep(name)
+                self.campaign("environment")
+        self.cli("pack")
+        page = (self.lab / "showcase/Start.html").read_text()
+        self.assertIn("Unmatched or disputed: animation", page)
+        self.assertNotIn("Category regressions", page)
+
     def test_symlinked_round_root_cannot_be_pruned(self):
         self.start()
         (self.lab / "rounds").rename(self.root / "original")

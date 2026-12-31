@@ -10,6 +10,9 @@ from statistics import mean, median
 
 RUBRIC = ("style,visual,lighting,materials,environment,vfx,animation,physics,"
           "sound,immersion,fun,direction,performance,wow")
+EVIDENCE_KINDS = {"screenshot", "contact_sheet", "frame_sequence", "video_playback",
+                  "waveform", "listening", "interactive", "human_playtest", "measurement"}
+REQUIRES = {"animation": {"video_playback", "interactive"}, "sound": {"listening"}}
 
 
 def utc(value: datetime) -> str:
@@ -38,6 +41,20 @@ def number(value, label, minimum=0):
     return value
 
 
+def evidence_kinds(refs):
+    if isinstance(refs, str) and refs.strip():
+        return {"unspecified"}
+    if not isinstance(refs, list) or not refs:
+        raise ValueError("Expected a nonempty list of evidence references")
+    kinds = set()
+    for item in refs:
+        if (not isinstance(item, dict) or item.get("kind") not in EVIDENCE_KINDS
+                or not isinstance(item.get("ref"), str) or not item["ref"].strip()):
+            raise ValueError("Each evidence item needs a known kind and nonempty ref")
+        kinds.add(item["kind"])
+    return kinds
+
+
 def assessment(rubric, scores, evidence, metrics, disclosure):
     if not isinstance(scores, dict) or not scores or len(scores) > 3:
         raise ValueError("Provide one to three real reviewer score vectors")
@@ -47,11 +64,15 @@ def assessment(rubric, scores, evidence, metrics, disclosure):
         raise ValueError("Provide --evidence as a JSON reference per reviewer")
     values, means = [], {}
     for reviewer, vector in scores.items():
-        ref = evidence[reviewer]
-        if not reviewer.strip() or not isinstance(ref, str) or not ref.strip():
-            raise ValueError("Reviewer name and evidence must not be blank")
+        kinds = evidence_kinds(evidence[reviewer])
+        if not reviewer.strip():
+            raise ValueError("Reviewer name must not be blank")
         if not isinstance(vector, list) or len(vector) != len(rubric):
             raise ValueError(f"Scores must match the fixed rubric: {rubric}")
+        for key, score in zip(rubric, vector):
+            required = REQUIRES.get(key.casefold())
+            if score is not None and required and kinds.isdisjoint(required):
+                raise ValueError(f"{reviewer}: mark {key} null without {' or '.join(sorted(required))} evidence")
         observed = [number(v, "score") for v in vector if v is not None]
         if any(v > 10 for v in observed):
             raise ValueError("Expected scores from 0 to 10 or null")
@@ -85,6 +106,10 @@ def assessment(rubric, scores, evidence, metrics, disclosure):
             "overallMedian": median(values) if values else None}
 
 
+def category_losses(deltas):
+    return {key: deltas[key] for key in sorted(deltas) if deltas[key] <= -2}
+
+
 def compare(before, after, targets, threshold):
     """Compare like observations only; disagreement or missing targets break a plateau."""
     left, right = before["review"], after["review"]
@@ -96,10 +121,10 @@ def compare(before, after, targets, threshold):
             continue
         change = round(b["median"] - a["median"], 4)
         deltas[key] = change
-        if change <= -2:
-            regressions.append(key)
         if key in targets and change >= threshold:
             progress.append(key)
+    losses = category_losses(deltas)
+    regressions.extend(losses)
     for key in set(left["metrics"]) | set(right["metrics"]):
         a, b = left["metrics"].get(key), right["metrics"].get(key)
         if not a or not b or any(a.get(k) != b.get(k) for k in ("kind", "step", "min", "max")):
@@ -115,6 +140,7 @@ def compare(before, after, targets, threshold):
             if right[field] - left[field] >= threshold:
                 progress.append(field)
     return {"categoryDelta": dict(sorted(deltas.items())), "uncertain": sorted(uncertain),
+            "categoryRegressions": losses,
             "progress": sorted(progress), "regressions": sorted(regressions),
             "flat": bool(deltas) and not (uncertain or progress or regressions)}
 

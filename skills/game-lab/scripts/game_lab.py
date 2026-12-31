@@ -698,7 +698,7 @@ th,td{{padding:8px 10px;border-bottom:1px solid #243944;text-align:left}}th{{col
 </style>
 <main>
 <h1>{html.escape(title)}</h1>
-<p class="muted">Best round: <b>{html.escape(str((ledger.get('best') or {}).get('round', 'best')))}</b> · Packed {utc_now()}</p>
+<p class="muted">Best round: <b>{html.escape(str((ledger.get('best') or {}).get('round', 'best')))}</b> · {"As of " + html.escape(report["asOf"]) if report else "Packed " + utc_now()}</p>
 {report_html}
 <section{'' if pairs else ' hidden'}>
 <h2>Before and after</h2>
@@ -1064,7 +1064,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--plateau-delta", type=float, default=None)
     sp.add_argument("--plateau-window", type=int, default=0)
     sp.add_argument("--experiment", action="store_true", help="Session: compare without advancing rounds")
-    sp.add_argument("--evidence", help="Session: JSON reviewer to evidence reference")
+    sp.add_argument("--evidence", help="Session: JSON reviewer to list of {kind,ref} observations")
     sp.add_argument("--disclosure", help="Session: explain fewer than three reviewers")
     sp.add_argument("--metrics", help="Session: JSON scenario observations (see SKILL.md)")
     sp.set_defaults(func=cmd_score)
@@ -1080,6 +1080,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--config", default="", help="Path to config.json")
     sp.add_argument("--target", default="", help="Override target HTML/URL")
     sp.add_argument("--skip-tests", action="store_true", help="Skip testCommand")
+    sp.add_argument("--approach", help="Session: implementation tried in this round")
     sp.set_defaults(func=cmd_run)
 
     sp = sub.add_parser("prune", help="Remove superseded round captures and raw media bloat")
