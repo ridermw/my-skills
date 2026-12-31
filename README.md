@@ -16,7 +16,7 @@ skill's own instructions travel together without a build or installation step.
 | [`adversarial-review`](skills/adversarial-review/) | this repo | Pressure-test an idea, plan, or change with genuinely independent reviewers instead of a generic pros/cons list. One optional intensity control (`low`, default `auto`, or `max`) governs history reuse and reviewer investment; the skill infers SPAR for decisions and Rubber Duck for selected paths unless explicitly forced. At `max`, and at `auto` when material disagreement or suspected overstatement appears, the review challenges those claims to prioritize actionable, high-impact findings: cross-examination when reviewer follow-up is available, or a disclosed independent- or self-challenge fallback otherwise. A full panel prefers the latest frontier GPT Astra and Gemini Carbon plus Claude or Grok. It requests `xhigh` where available, then `high`, without pinning versions. |
 | [`sync-repos`](skills/sync-repos/) | this repo | Bulk-update a folder of git clones in one pass: fetch, fast-forward, and report what advanced, what's dirty, what diverged, and what errored. Deliberately safe — `fetch` and `--ff-only` only; never force, reset, stash, or push. |
 | [`skills-sync`](skills/skills-sync/) | this repo | Refresh installed skills with the CLI's own commands, then find the ones not earning their place. A read-only audit reads Copilot CLI and Scout session logs to list skills that are never used, no longer used, too heavy, or broken. Approved removals are moved to an archive and can be restored. |
-| [`game-lab`](skills/game-lab/) | this repo | Deterministic capture, visual diff, frame-time/WebGL2 gate, decoded audio metrology, plateau-guarded council ledger, rolling lab pruning, showcase packager, and event-driven PR wait for iterative browser/3D game builds. |
+| [`game-lab`](skills/game-lab/) | this repo | Gate browser games with deterministic captures, visual diffs, frame timing, gameplay evidence and council scores. Standard runs stay bounded; opt-in overnight and budgeted sessions pivot between campaigns, protect verified builds and package an offline morning report. |
 | [`ado-pr-build-monitor`](skills/ado-pr-build-monitor/) | this repo | Watch an Azure DevOps PR's build/policy gates to a terminal state, confirm work-item linkage, and on failure surface the failing stage plus root-cause log lines. Read-only: never comments, votes, or completes the PR. |
 | [`plan-exit-review`](skills/plan-exit-review/) | [Garry Tan](https://github.com/garrytan/gstack) (MIT), adapted | Bounded, interactive engineering-readiness review of a plan before coding: scope challenge → architecture → code → tests → performance, with recommendation-first questions. Review only. |
 | [`plan-mega-review`](skills/plan-mega-review/) | [Garry Tan](https://github.com/garrytan/gstack) (MIT), adapted | Maximum-rigor review for high-risk/cross-cutting plans (EXPANSION / HOLD / REDUCTION): system audit, failure-mode registry, threat model, observability + deploy. Review only. |
@@ -73,11 +73,13 @@ runtime prerequisites below:
 - `skills-sync` — needs Python 3.9 or later and the Copilot CLI. Its usage evidence
   comes from local session logs, so it knows nothing about use on other machines.
   Archiving is tested on macOS and Linux; the Windows path is untested.
-- `game-lab` — includes `scripts/game_lab.py` (Python 3.9+ stdlib for `init`,
-  `.wav` `audio`, `score`, `keep`, `prune`, `pack`, and `wait-pr` with `gh`)
-  and `scripts/capture.mjs` (Node.js 18+ plus `playwright` or `playwright-core`
-  for `capture`/`run`). Optional `Pillow` and `numpy` enable `diff`, contact
-  sheets, and blank-frame checks; `ffmpeg` enables non-WAV audio decoding.
+- `game-lab` — Python 3.9+ stdlib for session policy, scoring, retention,
+  reporting and WAV metrology; `gh` for `wait-pr`, `ffmpeg` for other audio.
+  Browser capture needs Node.js 18+, `playwright` or `playwright-core` and a
+  compatible browser. `Pillow` and `numpy` enable contact sheets and are
+  required for `diff`, `run` and `session verify` (including blank-frame checks).
+  See the [overnight example](skills/game-lab/SKILL.md#overnight-example-bash).
+  Start in a fresh lab; existing ledgers retain standard stopping behavior.
 
 - `sync-repos` — needs `git` on `PATH` and an agent that can run shell commands.
   Its reference loop uses Bash/POSIX utilities; native Windows hosts need Git
@@ -167,6 +169,10 @@ folders. With Python 3.9+, Git, and Bash:
 ```bash
 python3 -B -m unittest discover -s tests -v
 ```
+
+With the browser prerequisites above, run the synthetic eight-hour game-lab
+replay in seconds: `GAME_LAB_BROWSER=1 python3 -B -m unittest discover -s tests -p test_game_lab_browser.py`.
+It uses real local captures and an injected session clock, not live reviewers.
 
 The suite executes the shipped shell examples in temporary local Git
 repositories and room fixtures, and checks scalar frontmatter constraints.

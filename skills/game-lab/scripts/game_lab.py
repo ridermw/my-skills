@@ -108,7 +108,21 @@ def load_json(path: Path, default: Any = None) -> Any:
 
 def save_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as f:
+        tmp = Path(f.name)
+        try:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException:
+            f.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -544,14 +558,16 @@ def promote_best(lab_dir: Path, round_name: str, cwd: Path) -> dict[str, Any]:
     return ledger["best"]
 
 
-def prune_lab(lab_dir: Path, keep_last: int = 2) -> dict[str, Any]:
+def prune_lab(lab_dir: Path, keep_last: int = 2, *, preserve=()) -> dict[str, Any]:
     rounds_dir = lab_dir / "rounds"
+    if rounds_dir.is_symlink():
+        raise ValueError("Unsafe rounds symlink")
     if not rounds_dir.is_dir():
         return {"removedDirs": [], "removedFiles": 0, "freedBytes": 0, "freedMb": 0.0}
 
     ledger = load_ledger(lab_dir)
     best_round = (ledger.get("best") or {}).get("round")
-    protected = {"baseline", "best"}
+    protected = {"baseline", "best", *preserve}
     if best_round:
         protected.add(best_round)
 
@@ -600,16 +616,21 @@ def prune_lab(lab_dir: Path, keep_last: int = 2) -> dict[str, Any]:
     }
 
 
-def pack_showcase(lab_dir: Path, out_dir: Path, title: str = "Game Lab Showcase") -> dict[str, Any]:
+def pack_showcase(lab_dir: Path, out_dir: Path, title: str = "Game Lab Showcase", *, report=None,
+                  report_html="") -> dict[str, Any]:
     rounds_dir = lab_dir / "rounds"
-    baseline_dir = rounds_dir / "baseline"
-    best_dir = rounds_dir / "best"
-    if not best_dir.is_dir():
+    baseline_dir = rounds_dir / ((report["baseline"] or "baseline") if report else "baseline")
+    best_dir = rounds_dir / ((report["integrated"] or "best") if report else "best")
+    if not report and not best_dir.is_dir():
         raise FileNotFoundError(f"No best round promoted yet ({best_dir}). Run `game-lab keep <round>` first.")
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    if report:
+        save_json(out_dir / "morning.json", report)
     pairs: list[tuple[str, str, str]] = []
-    for p in sorted(best_dir.glob("*.jpg")):
+    available = not report or all(report["candidates"].get(report[k], {}).get("evidenceStatus") == "available"
+                                  for k in ("baseline", "integrated"))
+    for p in sorted(best_dir.glob("*.jpg")) if available else []:
         if p.stem in {"contact-sheet", "diff-sheet"} or p.stem.startswith("diff-"):
             continue
         after_name = f"{p.stem}-after.jpg"
@@ -622,8 +643,12 @@ def pack_showcase(lab_dir: Path, out_dir: Path, title: str = "Game Lab Showcase"
         else:
             pairs.append((p.stem, after_name, after_name))
 
-    timing = load_json(best_dir / "timing.json", {})
-    ledger = load_ledger(lab_dir)
+    timing = load_json(best_dir / "timing.json", {}) if available else {}
+    if report:
+        ledger = {"best": {"round": report["integrated"] or "none"},
+                  "rounds": [dict(round=k, **v["review"]) for k, v in report["candidates"].items() if v.get("review")]}
+    else:
+        ledger = load_ledger(lab_dir)
 
     timing_rows = ""
     if timing:
@@ -646,7 +671,7 @@ def pack_showcase(lab_dir: Path, out_dir: Path, title: str = "Game Lab Showcase"
             f"<td>{html.escape(means)}</td></tr>"
         )
 
-    pairs_js = json.dumps(pairs)
+    pairs_js = json.dumps(pairs).replace("<", "\\u003c")
     first_before = pairs[0][1] if pairs else ""
     first_after = pairs[0][2] if pairs else ""
 
@@ -673,7 +698,8 @@ th,td{{padding:8px 10px;border-bottom:1px solid #243944;text-align:left}}th{{col
 <main>
 <h1>{html.escape(title)}</h1>
 <p class="muted">Best round: <b>{html.escape(str((ledger.get('best') or {}).get('round', 'best')))}</b> · Packed {utc_now()}</p>
-<section>
+{report_html}
+<section{'' if pairs else ' hidden'}>
 <h2>Before and after</h2>
 <nav id="views"></nav>
 <div class="stage" style="--at:50%"><img id="before" src="{html.escape(first_before)}" alt="Before"><img id="after" src="{html.escape(first_after)}" alt="After"><i class="line"></i></div>
@@ -902,7 +928,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     if cfg is None:
         raise FileNotFoundError(f"Config not found: {cfg_path}. Run `game-lab init` first.")
 
-    out_dir = resolve_round_dir(lab_dir, args.round, allow_best=False)
+    summary = run_gate(args, cfg, (lab_dir / "rounds").resolve() / "best")
+    print(json.dumps(summary, indent=2))
+    return 0 if summary["passed"] else 1
+
+
+def run_gate(args, cfg, best_dir):
+    out_dir = resolve_round_dir(Path(args.lab_dir), args.round, allow_best=False)
     failures: list[str] = []
     test_cmd = cfg.get("testCommand")
     test_ok = True
@@ -951,8 +983,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         failures.append(f"p95Ms {timing['p95Ms']} > maxP95Ms {max_p95}")
 
     diff_report = None
-    best_dir = (lab_dir / "rounds").resolve() / "best"
-    if best_dir.is_dir():
+    if best_dir is not None and best_dir.is_dir():
         diff_report = compute_diff(best_dir, out_dir, out_dir)
         failures.extend(validate_diff_gate(diff_report))
         if not (meta.get("shots") or []):
@@ -970,8 +1001,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         "failures": failures,
     }
     save_json(out_dir / "gate.json", summary)
-    print(json.dumps(summary, indent=2))
-    return 0 if summary["passed"] else 1
+    return summary
 
 
 def cmd_wait_pr(args: argparse.Namespace) -> int:
@@ -985,7 +1015,8 @@ def cmd_wait_pr(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="game-lab", description="Deterministic verification and hill-climbing CLI for browser/3D games.")
+    import lab_session
+    p = argparse.ArgumentParser(prog="game-lab", description="Standard: bounded V1 rounds. Use session start in a fresh lab for overnight or budgeted campaigns.")
     p.add_argument("--lab-dir", default=DEFAULT_LAB_DIR, help="Lab working directory (default: .game-lab)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -1019,10 +1050,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--max-rounds", type=int, default=0)
     sp.add_argument("--plateau-delta", type=float, default=None)
     sp.add_argument("--plateau-window", type=int, default=0)
+    sp.add_argument("--experiment", action="store_true", help="Session: compare without advancing rounds")
+    sp.add_argument("--evidence", help="Session: JSON reviewer to evidence reference")
+    sp.add_argument("--disclosure", help="Session: explain fewer than three reviewers")
+    sp.add_argument("--metrics", help="Session: JSON scenario observations (see SKILL.md)")
     sp.set_defaults(func=cmd_score)
 
     sp = sub.add_parser("keep", help="Promote a round to best")
     sp.add_argument("round", help="Round name to promote")
+    sp.add_argument("--artifact", help="Session: independent, immutable copy of the gated standalone file")
+    sp.add_argument("--reason", help="Session: integration rationale and playability checks")
     sp.set_defaults(func=cmd_keep)
 
     sp = sub.add_parser("run", help="Run full gate: tests -> capture -> timing/WebGL2 -> diff vs best")
@@ -1046,14 +1083,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--timeout", default="30m", help="Wait timeout (default: 30m)")
     sp.set_defaults(func=cmd_wait_pr)
 
+    lab_session.add_commands(sub)
     return p
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, clock=None) -> int:
+    import lab_session
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        return int(args.func(args))
+        return lab_session.dispatch(args, sys.modules[__name__], clock or (lambda: datetime.now(timezone.utc)))
     except Exception as exc:
         sys.stderr.write(f"game-lab error: {exc}\n")
         return 1
