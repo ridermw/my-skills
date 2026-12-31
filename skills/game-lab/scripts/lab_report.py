@@ -78,7 +78,7 @@ def render(report):
 
 
 def pack(gl, lab, state, args):
-    from lab_session import build_digest, verified_dir
+    from lab_session import matches_artifact, verified_dir
 
     out = Path(args.out) if args.out else lab / "showcase"
     destination = out.resolve()
@@ -105,7 +105,7 @@ def pack(gl, lab, state, args):
         if "artifact" in record:
             artifact = Path(record["artifact"])
             try:
-                matches = build_digest(gl, artifact) == record["sha256"]
+                matches = matches_artifact(gl, record, artifact)
             except (OSError, ValueError):
                 matches = False
             record["artifactStatus"] = "matches gated build" if matches else "unavailable or changed"

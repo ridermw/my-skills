@@ -249,10 +249,39 @@ def build_path(lab, cfg):
     return root
 
 
+def matches_build(gl, record, path):
+    directory = record.get("directory")
+    if directory is None:
+        # Earlier V2 records did not store the gated build type.
+        directory = Path(record["target"]).is_dir()
+    return path.is_dir() == directory and build_digest(gl, path) == record["sha256"]
+
+
+def matches_artifact(gl, record, artifact):
+    target = Path(record["target"])
+    if not matches_build(gl, record, artifact):
+        return False
+    if not target.exists():
+        return True
+    if artifact.samefile(target):
+        return False
+    if not artifact.is_dir():
+        return True
+
+    # A directory copy can share individual files, even under different names.
+    def file_ids(root):
+        for path in root.rglob("*"):
+            if path.is_file():
+                info = path.stat()
+                yield info.st_dev, info.st_ino
+
+    return set(file_ids(target)).isdisjoint(file_ids(artifact))
+
+
 def check_build(gl, record):
-    if build_digest(gl, Path(record["target"])) != record["sha256"]:
+    if not matches_build(gl, record, Path(record["target"])):
         raise ValueError("Target changed since gate")
-    if build_digest(gl, Path(record["artifact"])) != record["sha256"]:
+    if not matches_artifact(gl, record, Path(record["artifact"])):
         raise ValueError("Recovery artifact changed since integration")
 
 
@@ -306,10 +335,11 @@ def new_round(gl, lab, state, args, cfg):
         raise ValueError("Campaign boundary reached")
     best = verified_dir(gl, lab, state, base) if base else None
     target = build_path(lab, cfg)
+    directory = target.is_dir()
     build = build_digest(gl, target)
     summary = gl.run_gate(args, cfg, best)
     failures = list(summary["failures"])
-    if build_digest(gl, target) != build:
+    if target.is_dir() != directory or build_digest(gl, target) != build:
         failures.append("Target changed during verification")
     timing = summary["timing"]
     for key in ("medianMs", "p95Ms"):
@@ -317,7 +347,7 @@ def new_round(gl, lab, state, args, cfg):
     state["candidates"][args.round] = {
         "campaign": campaign["id"] if campaign else None, "base": base,
         "approach": args.approach or args.round,
-        "target": str(target), "sha256": build, "digest": evidence_digest(gl, path),
+        "target": str(target), "directory": directory, "sha256": build, "digest": evidence_digest(gl, path),
         "timing": {k: timing[k] for k in ("frames", "medianMs", "p95Ms", "p99Ms") if k in timing},
         "failures": failures, "status": "rejected" if failures else "pending",
         "reason": "; ".join(failures)}
@@ -398,11 +428,11 @@ def accept(gl, lab, state, args, record):
 def promote(gl, lab, state, args, record):
     accept(gl, lab, state, args, record)
     target = Path(record["target"])
-    if build_digest(gl, target) != record["sha256"]:
+    if not matches_build(gl, record, target):
         raise ValueError("Target changed since gate")
     artifact = Path(required(args.artifact, "--artifact"))
-    if (artifact.is_symlink() or not artifact.exists() or artifact.samefile(target)
-            or lab.resolve() in artifact.resolve().parents or build_digest(gl, artifact) != record["sha256"]):
+    if (artifact.is_symlink() or not artifact.exists() or lab.resolve() in artifact.resolve().parents
+            or not matches_artifact(gl, record, artifact)):
         raise ValueError("Need a separate matching build artifact outside the lab")
     record.update(status="integrated", reason=required(args.reason, "--reason"), artifact=str(artifact.resolve()))
     state.update(integrated=args.round, accepted=args.round, current=args.round)
@@ -480,7 +510,7 @@ def handoff(state, lab):
                                  "reason": item["reason"], "evidence": item.get("review", {}).get("evidence"),
                                  "regressions": item.get("comparison", {}).get("regressions", [])}
     return {"history": str((lab / "session.json").resolve()), "campaign": campaign,
-            "build": {k: build[k] for k in ("target", "artifact", "sha256", "reason") if k in build},
+            "build": {k: build[k] for k in ("target", "artifact", "directory", "sha256", "reason") if k in build},
             "experiments": experiments, "regressions": state.get("regressions"),
             "opportunities": state.get("opportunities") or next(
                 (c["opportunities"] for c in reversed(state["campaigns"]) if c.get("opportunities")), None)}

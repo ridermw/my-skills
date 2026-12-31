@@ -459,6 +459,39 @@ class Sessions(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(module.main(["--lab-dir", str(self.lab), "init"]), 0)
 
+    def test_recovery_requires_a_directory_with_independent_assets(self):
+        import shutil
+        build = self.root / "dist"
+        build.mkdir()
+        self.target = build / "index.html"
+        asset = build / "movement.js"
+        asset.write_text("movement")
+        gl.save_json(self.lab / "config.json", dict(self.cfg, target=str(self.target), buildRoot=str(build)))
+        self.cli("session", "start", "--mode", "overnight", "--duration", "8h", "--rubric", "motion,art,fun")
+        self.round("baseline", 5)
+        manifest = self.root / "manifest.json"
+        manifest.write_bytes(json.dumps({p.name: gl.sha256_file(p) for p in build.iterdir()}, sort_keys=True).encode())
+        snapshot = self.root / "copy"
+        snapshot.mkdir()
+        shutil.copy2(self.target, snapshot / "index.html")
+        saved = snapshot / asset.name
+        os.link(asset, saved)
+        for invalid in (manifest, snapshot):
+            with self.subTest(artifact=invalid.name):
+                self.cli("keep", "baseline", "--artifact", str(invalid), "--reason", "test", error="artifact")
+                self.assertIsNone(self.state()["integrated"])
+        saved.unlink()
+        shutil.copy2(asset, saved)
+        self.cli("keep", "baseline", "--artifact", str(snapshot), "--reason", "test")
+        self.cli("session", "finalize")
+        self.cli("session", "verify")
+        saved.unlink()
+        os.link(asset, saved)
+        self.cli("session", "finish", "--reason", "completed", "--evidence", "test", error="artifact")
+        self.cli("pack")
+        report = gl.load_json(self.lab / "showcase/morning.json")
+        self.assertEqual(report["candidates"]["baseline"]["artifactStatus"], "unavailable or changed")
+
     def test_separate_acceptance_and_verified_multifile_integration(self):
         import shutil
         build = self.root / "dist"
