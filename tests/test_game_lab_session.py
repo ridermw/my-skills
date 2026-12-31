@@ -208,6 +208,20 @@ class Sessions(unittest.TestCase):
         self.assertEqual(unrelated.read_bytes(), b"mine")
         self.assertNotIn(".jpg", (out / "SHA256SUMS.txt").read_text())
 
+    def test_pack_rejects_shared_destinations_before_writing(self):
+        self.start()
+        artifact = Path(self.state()["candidates"]["baseline"]["artifact"])
+        self.round("improved", 7)
+        self.keep("improved")
+        for name in ("start-after.jpg", "Start.html", "SHA256SUMS.txt"):
+            with self.subTest(name=name):
+                out = self.root / ("pack-" + name)
+                out.mkdir()
+                os.link(artifact, out / name)
+                self.cli("pack", "--out", str(out), error="hard link")
+                self.assertEqual(artifact.read_text(), "baseline")
+                self.assertEqual(list(out.iterdir()), [out / name])
+
     def test_missing_baseline_keeps_valid_final_images_and_timing(self):
         self.start()
         self.round("improved", 7)

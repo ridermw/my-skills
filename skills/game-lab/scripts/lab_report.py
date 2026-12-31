@@ -90,8 +90,14 @@ def pack(gl, lab, state, args):
                     raise ValueError("Showcase must not overlap a build or recovery artifact")
     if out.resolve() == lab.resolve() or (lab / "rounds").resolve() in (out.resolve(), *out.resolve().parents):
         raise ValueError("Choose a showcase directory outside round evidence")
-    if out.is_symlink() or (out.exists() and any(child.is_symlink() for child in out.iterdir())):
+    if out.is_symlink():
         raise ValueError("Unsafe showcase symlink")
+    if out.exists():
+        for child in out.iterdir():
+            if child.is_symlink():
+                raise ValueError("Unsafe showcase symlink")
+            if child.is_file() and child.stat().st_nlink > 1:
+                raise ValueError("Unsafe showcase hard link")
     as_of = state.get("finished") or state["updated"]
     end = instant(as_of)
     limits = constraints(state, end)
