@@ -19,6 +19,7 @@ import tempfile
 import wave
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -108,7 +109,21 @@ def load_json(path: Path, default: Any = None) -> Any:
 
 def save_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as f:
+        tmp = Path(f.name)
+        try:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException:
+            f.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -544,14 +559,16 @@ def promote_best(lab_dir: Path, round_name: str, cwd: Path) -> dict[str, Any]:
     return ledger["best"]
 
 
-def prune_lab(lab_dir: Path, keep_last: int = 2) -> dict[str, Any]:
+def prune_lab(lab_dir: Path, keep_last: int = 2, *, preserve=()) -> dict[str, Any]:
     rounds_dir = lab_dir / "rounds"
+    if rounds_dir.is_symlink():
+        raise ValueError("Unsafe rounds symlink")
     if not rounds_dir.is_dir():
         return {"removedDirs": [], "removedFiles": 0, "freedBytes": 0, "freedMb": 0.0}
 
     ledger = load_ledger(lab_dir)
     best_round = (ledger.get("best") or {}).get("round")
-    protected = {"baseline", "best"}
+    protected = {"baseline", "best", *preserve}
     if best_round:
         protected.add(best_round)
 
@@ -600,30 +617,50 @@ def prune_lab(lab_dir: Path, keep_last: int = 2) -> dict[str, Any]:
     }
 
 
-def pack_showcase(lab_dir: Path, out_dir: Path, title: str = "Game Lab Showcase") -> dict[str, Any]:
+def pack_showcase(lab_dir: Path, out_dir: Path, title: str = "Game Lab Showcase", *, report=None,
+                  report_html="") -> dict[str, Any]:
+    from lab_report import reviewer_label
+
     rounds_dir = lab_dir / "rounds"
-    baseline_dir = rounds_dir / "baseline"
-    best_dir = rounds_dir / "best"
-    if not best_dir.is_dir():
+    baseline_dir = rounds_dir / ((report["baseline"] or "baseline") if report else "baseline")
+    best_dir = rounds_dir / ((report["integrated"] or "best") if report else "best")
+    if not report and not best_dir.is_dir():
         raise FileNotFoundError(f"No best round promoted yet ({best_dir}). Run `game-lab keep <round>` first.")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     pairs: list[tuple[str, str, str]] = []
-    for p in sorted(best_dir.glob("*.jpg")):
+    final_only = []
+
+    def available(key):
+        return not report or report["candidates"].get(report[key], {}).get("evidenceStatus") == "available"
+
+    for p in sorted(best_dir.glob("*.jpg")) if available("integrated") else []:
         if p.stem in {"contact-sheet", "diff-sheet"} or p.stem.startswith("diff-"):
             continue
         after_name = f"{p.stem}-after.jpg"
         shutil.copy2(p, out_dir / after_name)
         b_src = baseline_dir / p.name
-        if b_src.exists():
+        if available("baseline") and b_src.exists():
             before_name = f"{p.stem}-before.jpg"
             shutil.copy2(b_src, out_dir / before_name)
             pairs.append((p.stem, before_name, after_name))
+        elif report:
+            final_only.append(after_name)
         else:
             pairs.append((p.stem, after_name, after_name))
 
-    timing = load_json(best_dir / "timing.json", {})
-    ledger = load_ledger(lab_dir)
+    if final_only:
+        report_html += "<section><h2>Integrated build</h2><p>No verified baseline for these captures.</p>"
+        for name in final_only:
+            report_html += f'<div class="stage"><img src="{html.escape(name)}" alt="{html.escape(name)}"></div>'
+        report_html += "</section>"
+
+    timing = load_json(best_dir / "timing.json", {}) if available("integrated") else {}
+    if report:
+        ledger = {"best": {"round": report["integrated"] or "none"},
+                  "rounds": [dict(round=k, **v["review"]) for k, v in report["candidates"].items() if v.get("review")]}
+    else:
+        ledger = load_ledger(lab_dir)
 
     timing_rows = ""
     if timing:
@@ -638,15 +675,18 @@ def pack_showcase(lab_dir: Path, out_dir: Path, title: str = "Game Lab Showcase"
 
     score_rows = ""
     for r in ledger.get("rounds", []):
-        means = ", ".join(f"{k}: {v}" for k, v in (r.get("reviewerMeans") or {}).items())
+        means = "<br>".join(f"{reviewer_label(k)}: {html.escape(str(v))}"
+                            for k, v in (r.get("reviewerMeans") or {}).items())
+        if r.get("disclosure"):
+            means += f'<br><small>{html.escape(r["disclosure"])}</small>'
         score_rows += (
             f"<tr><td>{html.escape(str(r.get('round', '')))}</td>"
             f"<td>{r.get('overallMean', '')}</td>"
             f"<td>{r.get('overallMedian', '')}</td>"
-            f"<td>{html.escape(means)}</td></tr>"
+            f"<td>{means}</td></tr>"
         )
 
-    pairs_js = json.dumps(pairs)
+    pairs_js = json.dumps(pairs).replace("<", "\\u003c")
     first_before = pairs[0][1] if pairs else ""
     first_after = pairs[0][2] if pairs else ""
 
@@ -672,8 +712,9 @@ th,td{{padding:8px 10px;border-bottom:1px solid #243944;text-align:left}}th{{col
 </style>
 <main>
 <h1>{html.escape(title)}</h1>
-<p class="muted">Best round: <b>{html.escape(str((ledger.get('best') or {}).get('round', 'best')))}</b> · Packed {utc_now()}</p>
-<section>
+<p class="muted">Best round: <b>{html.escape(str((ledger.get('best') or {}).get('round', 'best')))}</b> · {"As of " + html.escape(report["asOf"]) if report else "Packed " + utc_now()}</p>
+{report_html}
+<section{'' if pairs else ' hidden'}>
 <h2>Before and after</h2>
 <nav id="views"></nav>
 <div class="stage" style="--at:50%"><img id="before" src="{html.escape(first_before)}" alt="Before"><img id="after" src="{html.escape(first_after)}" alt="After"><i class="line"></i></div>
@@ -687,7 +728,7 @@ th,td{{padding:8px 10px;border-bottom:1px solid #243944;text-align:left}}th{{col
 <section>
 <h2>Council scores</h2>
 <table><thead><tr><th>Round</th><th>Mean</th><th>Median</th><th>Reviewers</th></tr></thead><tbody>{score_rows}</tbody></table>
-<p class="muted">Independent agent scores, not human playtester ratings. Any audio checks are waveform measurements, not listening by ear.</p>
+<p class="muted">Council scores are not human playtester ratings. Waveform measurements do not establish listening by ear.</p>
 </section>
 </main>
 <script>
@@ -705,14 +746,35 @@ pairs.forEach(([name,bf,af],i)=>{{
     start_html = out_dir / "Start.html"
     start_html.write_text(page_html, encoding="utf-8")
 
-    # Write SHA256SUMS.txt
-    sums = []
-    for f in sorted(out_dir.iterdir()):
-        if f.is_file() and f.name != "SHA256SUMS.txt":
-            sums.append(f"{sha256_file(f)}  {f.name}")
+    if report:
+        morning = out_dir / "morning.json"
+        try:
+            previous = load_json(morning, {})
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            previous = {}
+        managed = previous.get("packedImages") if isinstance(previous, dict) else None
+        names = {name for _, before, after in pairs for name in (before, after)} | set(final_only)
+        images = {name: sha256_file(out_dir / name) for name in sorted(names)}
+        if isinstance(managed, dict):
+            # Never resolve paths from the old report or remove user replacements.
+            for image in out_dir.iterdir():
+                if (image.name in managed and image.name not in images
+                        and re.fullmatch(r"[A-Za-z0-9_-]+-(before|after)\.jpg", image.name)
+                        and not image.is_symlink() and image.is_file()
+                        and sha256_file(image) == managed[image.name]
+                        and not any(image.samefile(out_dir / name) for name in names)):
+                    image.unlink()
+        save_json(morning, dict(report, packedImages=images))
+        files = {**images, start_html.name: sha256_file(start_html), morning.name: sha256_file(morning)}
+        sums = [f"{files[name]}  {name}" for name in sorted(files)]
+    else:
+        sums = []
+        for f in sorted(out_dir.iterdir()):
+            if f.is_file() and f.name != "SHA256SUMS.txt":
+                sums.append(f"{sha256_file(f)}  {f.name}")
     (out_dir / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
 
-    return {"outDir": str(out_dir), "startHtml": str(start_html), "shotsPacked": len(pairs)}
+    return {"outDir": str(out_dir), "startHtml": str(start_html), "shotsPacked": len(pairs) + len(final_only)}
 
 
 # ---------------------------------------------------------------------------
@@ -902,7 +964,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     if cfg is None:
         raise FileNotFoundError(f"Config not found: {cfg_path}. Run `game-lab init` first.")
 
-    out_dir = resolve_round_dir(lab_dir, args.round, allow_best=False)
+    summary = run_gate(args, cfg, (lab_dir / "rounds").resolve() / "best")
+    print(json.dumps(summary, indent=2))
+    return 0 if summary["passed"] else 1
+
+
+def run_gate(args, cfg, best_dir):
+    out_dir = resolve_round_dir(Path(args.lab_dir), args.round, allow_best=False)
     failures: list[str] = []
     test_cmd = cfg.get("testCommand")
     test_ok = True
@@ -951,8 +1019,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         failures.append(f"p95Ms {timing['p95Ms']} > maxP95Ms {max_p95}")
 
     diff_report = None
-    best_dir = (lab_dir / "rounds").resolve() / "best"
-    if best_dir.is_dir():
+    if best_dir is not None and best_dir.is_dir():
         diff_report = compute_diff(best_dir, out_dir, out_dir)
         failures.extend(validate_diff_gate(diff_report))
         if not (meta.get("shots") or []):
@@ -970,8 +1037,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         "failures": failures,
     }
     save_json(out_dir / "gate.json", summary)
-    print(json.dumps(summary, indent=2))
-    return 0 if summary["passed"] else 1
+    return summary
 
 
 def cmd_wait_pr(args: argparse.Namespace) -> int:
@@ -984,8 +1050,21 @@ def cmd_wait_pr(args: argparse.Namespace) -> int:
     return res.returncode
 
 
+def load_session_module():
+    # A path-based import need not register this module or put its directory on sys.path.
+    sys.path.insert(0, str(SCRIPT_DIR))
+    try:
+        import lab_session
+        return lab_session
+    finally:
+        sys.path.pop(0)
+
+
+sessions = load_session_module()
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="game-lab", description="Deterministic verification and hill-climbing CLI for browser/3D games.")
+    p = argparse.ArgumentParser(prog="game-lab", description="Standard: bounded V1 rounds. Use session start in a fresh lab for overnight or budgeted campaigns.")
     p.add_argument("--lab-dir", default=DEFAULT_LAB_DIR, help="Lab working directory (default: .game-lab)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -1015,14 +1094,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("score", help="Record council scores and compute plateau/stop decision")
     sp.add_argument("round", help="Round name")
-    sp.add_argument("--scores", required=True, help='JSON object, e.g. \'{"graphics":[4,6],"kinetics":[4,6]}\'')
+    sp.add_argument("--scores", required=True, help='JSON keyed by role (full model name and version), e.g. \'{"Art direction (Claude Opus 4.6)":[4,6]}\'')
     sp.add_argument("--max-rounds", type=int, default=0)
     sp.add_argument("--plateau-delta", type=float, default=None)
     sp.add_argument("--plateau-window", type=int, default=0)
+    sp.add_argument("--experiment", action="store_true", help="Session: compare without advancing rounds")
+    sp.add_argument("--evidence", help="Session: same reviewer keys as --scores, each mapped to a list of {kind,ref} observations")
+    sp.add_argument("--disclosure", help="Session: explain fewer than three reviewers")
+    sp.add_argument("--metrics", help="Session: JSON scenario observations (see SKILL.md)")
     sp.set_defaults(func=cmd_score)
 
     sp = sub.add_parser("keep", help="Promote a round to best")
     sp.add_argument("round", help="Round name to promote")
+    sp.add_argument("--artifact", help="Session: independent, immutable copy of the gated standalone file")
+    sp.add_argument("--reason", help="Session: integration rationale and playability checks")
     sp.set_defaults(func=cmd_keep)
 
     sp = sub.add_parser("run", help="Run full gate: tests -> capture -> timing/WebGL2 -> diff vs best")
@@ -1030,6 +1115,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--config", default="", help="Path to config.json")
     sp.add_argument("--target", default="", help="Override target HTML/URL")
     sp.add_argument("--skip-tests", action="store_true", help="Skip testCommand")
+    sp.add_argument("--approach", help="Session: implementation tried in this round")
     sp.set_defaults(func=cmd_run)
 
     sp = sub.add_parser("prune", help="Remove superseded round captures and raw media bloat")
@@ -1046,14 +1132,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--timeout", default="30m", help="Wait timeout (default: 30m)")
     sp.set_defaults(func=cmd_wait_pr)
 
+    sessions.add_commands(sub)
     return p
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, clock=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        return int(args.func(args))
+        module = sys.modules.get(__name__) or SimpleNamespace(**globals())
+        return sessions.dispatch(args, module, clock or (lambda: datetime.now(timezone.utc)))
     except Exception as exc:
         sys.stderr.write(f"game-lab error: {exc}\n")
         return 1
