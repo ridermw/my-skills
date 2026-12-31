@@ -208,6 +208,22 @@ class Sessions(unittest.TestCase):
         self.assertEqual(unrelated.read_bytes(), b"mine")
         self.assertNotIn(".jpg", (out / "SHA256SUMS.txt").read_text())
 
+    def test_missing_baseline_keeps_valid_final_images_and_timing(self):
+        self.start()
+        self.round("improved", 7)
+        self.keep("improved")
+        self.cli("pack")
+        (self.lab / "rounds/baseline/start.jpg").write_bytes(b"changed")
+        self.assertEqual(self.cli("pack")["shotsPacked"], 1)
+        out = self.lab / "showcase"
+        self.assertFalse((out / "start-before.jpg").exists())
+        self.assertEqual((out / "start-after.jpg").read_bytes(), b"improved")
+        page = (out / "Start.html").read_text()
+        self.assertIn("Integrated build", page)
+        self.assertNotIn("start-before.jpg", page)
+        self.assertIn("<td>120</td>", page.split("<h2>Frame timing</h2>")[1])
+        self.assertIn("start-after.jpg", (out / "SHA256SUMS.txt").read_text())
+
     def test_repeated_score_is_not_a_new_timeline_event(self):
         self.start()
         self.round("a", 6)

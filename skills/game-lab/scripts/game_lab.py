@@ -629,22 +629,33 @@ def pack_showcase(lab_dir: Path, out_dir: Path, title: str = "Game Lab Showcase"
 
     out_dir.mkdir(parents=True, exist_ok=True)
     pairs: list[tuple[str, str, str]] = []
-    available = not report or all(report["candidates"].get(report[k], {}).get("evidenceStatus") == "available"
-                                  for k in ("baseline", "integrated"))
-    for p in sorted(best_dir.glob("*.jpg")) if available else []:
+    final_only = []
+
+    def available(key):
+        return not report or report["candidates"].get(report[key], {}).get("evidenceStatus") == "available"
+
+    for p in sorted(best_dir.glob("*.jpg")) if available("integrated") else []:
         if p.stem in {"contact-sheet", "diff-sheet"} or p.stem.startswith("diff-"):
             continue
         after_name = f"{p.stem}-after.jpg"
         shutil.copy2(p, out_dir / after_name)
         b_src = baseline_dir / p.name
-        if b_src.exists():
+        if available("baseline") and b_src.exists():
             before_name = f"{p.stem}-before.jpg"
             shutil.copy2(b_src, out_dir / before_name)
             pairs.append((p.stem, before_name, after_name))
+        elif report:
+            final_only.append(after_name)
         else:
             pairs.append((p.stem, after_name, after_name))
 
-    timing = load_json(best_dir / "timing.json", {}) if available else {}
+    if final_only:
+        report_html += "<section><h2>Integrated build</h2><p>No verified baseline for these captures.</p>"
+        for name in final_only:
+            report_html += f'<div class="stage"><img src="{html.escape(name)}" alt="{html.escape(name)}"></div>'
+        report_html += "</section>"
+
+    timing = load_json(best_dir / "timing.json", {}) if available("integrated") else {}
     if report:
         ledger = {"best": {"round": report["integrated"] or "none"},
                   "rounds": [dict(round=k, **v["review"]) for k, v in report["candidates"].items() if v.get("review")]}
@@ -742,7 +753,7 @@ pairs.forEach(([name,bf,af],i)=>{{
         except (json.JSONDecodeError, UnicodeDecodeError):
             previous = {}
         managed = previous.get("packedImages") if isinstance(previous, dict) else None
-        names = {name for _, before, after in pairs for name in (before, after)}
+        names = {name for _, before, after in pairs for name in (before, after)} | set(final_only)
         images = {name: sha256_file(out_dir / name) for name in sorted(names)}
         if isinstance(managed, dict):
             # Never resolve paths from the old report or remove user replacements.
@@ -763,7 +774,7 @@ pairs.forEach(([name,bf,af],i)=>{{
                 sums.append(f"{sha256_file(f)}  {f.name}")
     (out_dir / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
 
-    return {"outDir": str(out_dir), "startHtml": str(start_html), "shotsPacked": len(pairs)}
+    return {"outDir": str(out_dir), "startHtml": str(start_html), "shotsPacked": len(pairs) + len(final_only)}
 
 
 # ---------------------------------------------------------------------------
