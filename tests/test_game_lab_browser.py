@@ -17,9 +17,13 @@ import unittest
 class OvernightReplay(unittest.TestCase):
     def test_eight_hours_in_fresh_cli_processes(self):
         scripts = Path(__file__).resolve().parents[1] / "skills/game-lab/scripts"
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        if os.getenv("GAME_LAB_REPLAY_OUT"):
+            root = Path(os.environ["GAME_LAB_REPLAY_OUT"]).resolve()
+            root.mkdir()
+        else:
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            root = Path(tmp.name)
         start = datetime(2027, 1, 1, 23, tzinfo=timezone(timedelta(hours=-8)))
         play = root / "play.html"
         lab = root / ".game-lab"
@@ -92,5 +96,3 @@ class OvernightReplay(unittest.TestCase):
         self.assertTrue((out / "move-before.jpg").is_file())
         self.assertTrue((out / "move-after.jpg").is_file())
         self.assertIn("morning.json", (out / "SHA256SUMS.txt").read_text())
-        if os.getenv("GAME_LAB_REPLAY_OUT"):
-            shutil.copytree(out, os.environ["GAME_LAB_REPLAY_OUT"])

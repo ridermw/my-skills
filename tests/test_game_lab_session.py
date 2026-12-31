@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import importlib.util
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -146,6 +147,41 @@ class Sessions(unittest.TestCase):
         self.cli("session", "usage", "--observed", "4", error="decrease")
         self.assertEqual(self.cli("session", "usage", "--observed", "100")["decision"], "stop_budget")
 
+    def test_composed_budget_reserve_and_estimates(self):
+        self.cli("session", "start", "--mode", "overnight", "--duration", "8h", "--budget", "100",
+                 "--unit", "units", "--rubric", "motion,art,fun")
+        self.cli("session", "usage", "--observed", "10")
+        self.round("baseline", 5)
+        self.keep("baseline")
+        self.campaign("motion", "--cost", "76", error="budget")
+        self.campaign("motion", "--cost", "50")
+        self.assertEqual(self.cli("session", "usage", "--observed", "85")["decision"], "begin_finalization")
+        self.cli("run", "extra", error="begin_finalization")
+
+    def test_finish_checks_verified_evidence_and_matching_build(self):
+        self.start()
+        self.cli("session", "finalize")
+        verified = self.cli("session", "verify")
+        (self.lab / "rounds" / verified["round"] / "gate.json").write_text("{}")
+        self.cli("session", "finish", "--reason", "completed", "--evidence", "old", error="changed")
+
+    def test_repeated_score_is_not_a_new_timeline_event(self):
+        self.start()
+        self.round("a", 6)
+        before = self.state()["timeline"]
+        self.score("a", 6)
+        self.assertEqual(self.state()["timeline"], before)
+
+    def test_symlinked_round_root_cannot_be_pruned(self):
+        self.start()
+        (self.lab / "rounds").rename(self.root / "original")
+        try:
+            (self.lab / "rounds").symlink_to(self.root / "original", target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(str(exc))
+        self.cli("prune", "--keep-last", "0", error="symlink")
+        self.assertTrue((self.root / "original/baseline/start.jpg").is_file())
+
     def test_no_work_requires_reason_and_evidence(self):
         self.start()
         self.cli("session", "finish", "--reason", "no_valuable_work", "--evidence", " ", error="evidence")
@@ -229,6 +265,56 @@ class Sessions(unittest.TestCase):
         self.assertEqual(self.cli("session", "resume")["iterationCount"], 0)
         self.assertEqual(self.score("a", 6)["iterationCount"], 1)
         self.cli("diff", str(self.lab / "rounds/a"), str(self.lab / "rounds/baseline"), error="evidence")
+        elsewhere = self.root / "other"
+        self.cli("--lab-dir", str(elsewhere), "diff", str(self.lab / "rounds/a"),
+                 str(self.lab / "rounds/baseline"), error="evidence")
+
+    def test_latest_verification_must_pass_even_after_interruption(self):
+        self.start()
+        self.now += timedelta(hours=7)
+        self.cli("session", "verify")
+        with patch.object(gl, "run_gate", side_effect=OSError("browser interrupted")):
+            self.cli("session", "verify", error="interrupted")
+        self.cli("session", "finish", "--reason", "completed", "--evidence", "reviewed", error="verification")
+        self.cli("session", "verify")
+        self.cli("session", "finish", "--reason", "completed", "--evidence", "reviewed")
+
+    def test_wrong_sample_mix_is_not_progress(self):
+        self.cli("session", "start", "--mode", "overnight", "--duration", "8h", "--rubric", "motion,art")
+        for name, last in [("baseline", [2, None]), ("test", [None, 8])]:
+            self.cli("run", name)
+            result = self.cli("score", name, "--scores", json.dumps({"a": [2, 8], "b": [2, 8], "c": last}),
+                              "--evidence", '{"a":"input","b":"sheet","c":"timing"}')
+            if name == "baseline":
+                self.keep(name)
+                self.campaign("motion")
+        self.assertEqual(result["evidence"]["progress"], [])
+
+    def test_closed_campaign_cannot_strand_an_accepted_candidate(self):
+        self.start()
+        self.round("pending", 6)
+        self.cli("candidate", "accept", "pending", "--reason", "better")
+        self.cli("campaign", "end", "--outcome", "abandoned", "--reason", "scope")
+        self.assertEqual(self.state()["accepted"], "baseline")
+        self.assertEqual(self.state()["candidates"]["pending"]["status"], "rejected")
+
+    def test_metric_direction_cannot_be_reversed(self):
+        self.cli("session", "start", "--mode", "overnight", "--duration", "8h", "--rubric", "motion,art,fun")
+        self.round("baseline", 6, "--metrics",
+                   '{"lag":{"value":10,"step":-10,"max":100,"kind":"input","evidence":"trace"}}')
+        self.keep("baseline")
+        self.campaign("motion")
+        result = self.round("bad", 9, "--metrics",
+                            '{"lag":{"value":95,"step":10,"max":100,"kind":"input","evidence":"trace"}}')
+        self.assertEqual(result["decision"], "investigate_regression")
+        self.keep("bad", error="gate")
+
+    def test_imported_cli_can_run_without_module_registration(self):
+        spec = importlib.util.spec_from_file_location("standalone_game_lab", SCRIPTS / "game_lab.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(module.main(["--lab-dir", str(self.lab), "init"]), 0)
 
     def test_separate_acceptance_and_verified_multifile_integration(self):
         import shutil
@@ -244,6 +330,9 @@ class Sessions(unittest.TestCase):
         folder = self.root / "original"
         shutil.copytree(build, folder)
         self.cli("keep", "baseline", "--artifact", str(folder), "--reason", "initial playtest")
+        for out in (folder, folder / "report", build):
+            self.cli("pack", "--out", str(out), error="overlap")
+        self.assertFalse((folder / "Start.html").exists())
         self.campaign("motion")
         self.round("a", 7)
         status = self.cli("candidate", "accept", "a", "--reason", "more responsive")

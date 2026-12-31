@@ -19,6 +19,7 @@ import tempfile
 import wave
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -1014,8 +1015,20 @@ def cmd_wait_pr(args: argparse.Namespace) -> int:
     return res.returncode
 
 
+def load_session_module():
+    # A path-based import need not register this module or put its directory on sys.path.
+    sys.path.insert(0, str(SCRIPT_DIR))
+    try:
+        import lab_session
+        return lab_session
+    finally:
+        sys.path.pop(0)
+
+
+sessions = load_session_module()
+
+
 def build_parser() -> argparse.ArgumentParser:
-    import lab_session
     p = argparse.ArgumentParser(prog="game-lab", description="Standard: bounded V1 rounds. Use session start in a fresh lab for overnight or budgeted campaigns.")
     p.add_argument("--lab-dir", default=DEFAULT_LAB_DIR, help="Lab working directory (default: .game-lab)")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1083,16 +1096,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--timeout", default="30m", help="Wait timeout (default: 30m)")
     sp.set_defaults(func=cmd_wait_pr)
 
-    lab_session.add_commands(sub)
+    sessions.add_commands(sub)
     return p
 
 
 def main(argv: list[str] | None = None, *, clock=None) -> int:
-    import lab_session
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        return lab_session.dispatch(args, sys.modules[__name__], clock or (lambda: datetime.now(timezone.utc)))
+        module = sys.modules.get(__name__) or SimpleNamespace(**globals())
+        return sessions.dispatch(args, module, clock or (lambda: datetime.now(timezone.utc)))
     except Exception as exc:
         sys.stderr.write(f"game-lab error: {exc}\n")
         return 1

@@ -9,9 +9,11 @@ from argparse import Namespace
 from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
+from uuid import uuid4
 
 from lab_policy import (RUBRIC, active, assessment, compare, decide, duration,
                         instant, number, utc)
+from lab_report import pack
 
 
 def add_commands(sub):
@@ -184,8 +186,9 @@ def close_campaign(state, now, outcome, reason, opportunities):
                     ended=utc(now), seconds=(now - instant(campaign["started"])).total_seconds(),
                     integrated=state["integrated"])
     for record in state["candidates"].values():
-        if record["campaign"] == campaign["id"] and record["status"] in ("pending", "experiment", "scored"):
+        if record["campaign"] == campaign["id"] and record["status"] in ("pending", "experiment", "scored", "accepted"):
             record.update(status="rejected", reason="Not integrated: " + reason)
+    state["accepted"] = state["integrated"]
     state["current"] = None
 
 
@@ -243,9 +246,15 @@ def check_build(gl, record):
         raise ValueError("Recovery artifact changed since integration")
 
 
-def verify(gl, lab, state, cfg):
+def verify(gl, lab, state, cfg, now):
     if not state.get("finalizing") or not state["integrated"]:
         raise ValueError("Finalize with an integrated build first")
+    # Invalidate the previous pass before touching a browser or any build files.
+    name = "verify-" + uuid4().hex
+    state["verification"] = {"passed": False, "round": name, "integrated": state["integrated"],
+                             "failures": ["Verification incomplete"]}
+    state["updated"] = utc(now)
+    gl.save_json(lab / "session.json", state)
     if config_digest(cfg) != state["configDigest"]:
         raise ValueError("Session gate configuration changed")
     record = state["candidates"][state["integrated"]]
@@ -253,13 +262,13 @@ def verify(gl, lab, state, cfg):
         raise ValueError("Target changed since gate")
     best = verified_dir(gl, lab, state, state["integrated"])
     check_build(gl, record)
-    name = "verify-" + str(len(state["timeline"]))
     if gl.resolve_round_dir(lab, name).exists():
         raise ValueError("Verification folder exists; prune orphan evidence first")
     args = Namespace(lab_dir=lab, round=name, skip_tests=False, target="")
     summary = gl.run_gate(args, cfg, best)
     check_build(gl, record)
-    state["verification"] = dict(summary, integrated=state["integrated"])
+    state["verification"] = dict(summary, integrated=state["integrated"],
+                                 digest=evidence_digest(gl, gl.resolve_round_dir(lab, name)))
     return summary
 
 
@@ -332,9 +341,9 @@ def evaluate(state, args, record):
     if record["base"]:
         baseline = state["candidates"][record["base"]]["review"]
         for key, item in baseline["metrics"].items():
-            if "min" in item or "max" in item:
+            if any(k in item for k in ("min", "max", "step")):
                 observed = review["metrics"].get(key, {})
-                if any(observed.get(k) != item.get(k) for k in ("kind", "min", "max")):
+                if any(observed.get(k) != item.get(k) for k in ("kind", "min", "max", "step")):
                     record["failures"].append(f"Missing or changed gameplay gate: {key}")
     if record["failures"]:
         record.update(status="rejected", reason="; ".join(record["failures"]))
@@ -432,6 +441,11 @@ def finish(gl, state, args, now, decision):
     if args.reason == "completed":
         if not state.get("verification", {}).get("passed") or decision != "begin_finalization":
             raise ValueError("Passing final verification required")
+        verification = state["verification"]
+        lab = Path(args.lab_dir)
+        verified_dir(gl, lab, state, state["integrated"])
+        if evidence_digest(gl, gl.resolve_round_dir(lab, verification["round"])) != verification["digest"]:
+            raise ValueError("Final verification evidence changed")
         check_build(gl, state["candidates"][state["integrated"]])
     if active(state):
         close_campaign(state, now, "abandoned", evidence, args.opportunities)
@@ -442,6 +456,8 @@ def finish(gl, state, args, now, decision):
 def execute(gl, lab, state, args, now, cfg):
     current = decide(state, now)
     decision = current["decision"]
+    if decision == "begin_finalization":
+        state.setdefault("finalizing", utc(now))
     if args.cmd == "session":
         if args.action == "usage":
             update_usage(state, args, now)
@@ -450,7 +466,7 @@ def execute(gl, lab, state, args, now, cfg):
         elif args.action == "verify":
             if not current["sessionMayContinue"]:
                 raise ValueError(decision)
-            return verify(gl, lab, state, cfg)
+            return verify(gl, lab, state, cfg, now)
         elif args.action == "finalize":
             if not current["sessionMayContinue"]:
                 raise ValueError(decision)
@@ -478,8 +494,13 @@ def dispatch(args, gl, clock):
     path = lab / "session.json"
     if args.cmd in ("audio", "wait-pr"):
         return args.func(args)
-    if args.cmd == "diff" and not lab.exists():
-        return args.func(args)
+    if args.cmd == "diff":
+        out = Path(args.out or args.after).resolve()
+        for parent in (out, *out.parents):
+            if parent.name.casefold() == "rounds" and (parent.parent / "session.json").exists():
+                raise ValueError("Write diff output outside session evidence")
+        if not lab.exists():
+            return args.func(args)
     with locked(lab):
         if any(p.is_symlink() for p in (path, lab / "rounds", lab / "ledger.json")):
             raise ValueError("Unsafe lab symlink")
@@ -509,7 +530,6 @@ def dispatch(args, gl, clock):
                 raise ValueError("Write diff output outside session evidence")
             return args.func(args)
         if args.cmd == "pack":
-            from lab_report import pack
             result = pack(gl, lab, state, args, now)
         elif args.cmd == "prune":
             result = gl.prune_lab(lab, args.keep_last, preserve=protected(state))
@@ -518,6 +538,8 @@ def dispatch(args, gl, clock):
                 raise ValueError("Session finished")
             result = decide(state, now)
         else:
+            previous = active(state)
+            repeated = args.cmd == "score" and "review" in state["candidates"].get(args.round, {})
             summary = execute(gl, lab, state, args, now, cfg)
             if args.cmd == "capture":
                 return summary
@@ -526,9 +548,12 @@ def dispatch(args, gl, clock):
             if result["decision"] == "begin_finalization":
                 state.setdefault("finalizing", utc(end))
             event = {"at": utc(end), "event": (args.cmd + " " + action).strip(),
-                     "campaign": result["campaign"], "round": getattr(args, "round", result["round"]),
+                     "campaign": result["campaign"] or (previous or {}).get("id"),
+                     "round": getattr(args, "round", result["round"]),
                      "decision": result["decision"], "reason": result["reason"]}
-            if action not in ("status", "resume") or state["timeline"][-1]["decision"] != result["decision"]:
+            if action == "verify":
+                event.update(round=summary["round"], reason="Passed" if summary["passed"] else "; ".join(summary["failures"]))
+            if (not repeated and action not in ("status", "resume")) or state["timeline"][-1]["decision"] != result["decision"]:
                 state["timeline"].append(event)
             state["updated"] = utc(end)
             gl.save_json(path, state)

@@ -6,7 +6,6 @@ from html import escape
 from pathlib import Path
 
 from lab_policy import compare, constraints, instant
-from lab_session import build_digest, verified_dir
 
 
 def table(headers, rows):
@@ -55,7 +54,16 @@ def render(report):
 
 
 def pack(gl, lab, state, args, now):
+    from lab_session import build_digest, verified_dir
+
     out = Path(args.out) if args.out else lab / "showcase"
+    destination = out.resolve()
+    for record in state["candidates"].values():
+        for key in ("target", "artifact"):
+            if key in record:
+                source = Path(record[key]).resolve()
+                if source in (destination, *destination.parents) or destination in source.parents:
+                    raise ValueError("Showcase must not overlap a build or recovery artifact")
     if out.resolve() == lab.resolve() or (lab / "rounds").resolve() in (out.resolve(), *out.resolve().parents):
         raise ValueError("Choose a showcase directory outside round evidence")
     if out.is_symlink() or (out.exists() and any(child.is_symlink() for child in out.iterdir())):

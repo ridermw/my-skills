@@ -91,7 +91,7 @@ def compare(before, after, targets, threshold):
     deltas, uncertain, progress, regressions = {}, [], [], []
     for key in set(left["categories"]).union(right["categories"], targets):
         a, b = left["categories"].get(key), right["categories"].get(key)
-        if not a or not b or min(a["n"], b["n"]) < 2 or max(a["spread"], b["spread"]) >= 4:
+        if not a or not b or a["n"] != b["n"] or a["n"] < 2 or max(a["spread"], b["spread"]) >= 4:
             uncertain.append(key)
             continue
         change = round(b["median"] - a["median"], 4)
