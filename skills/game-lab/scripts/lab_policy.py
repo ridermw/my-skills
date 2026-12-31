@@ -206,6 +206,13 @@ def decide(state, now):
             (state["budget"] is not None and limits["remaining"] <= limits["budgetReserve"])):
         return answer("begin_finalization", "Finalization reserve reached or requested.",
                       "Verify the integrated build, finish and pack; no speculative work.")
+    if campaign and len(rounds) >= state["maxRounds"]:
+        problems = record.get("failures") or record.get("comparison", {}).get("regressions")
+        if problems:
+            return answer("start_next_campaign", "Campaign round limit reached. Blocked: " + "; ".join(problems),
+                          "Do not integrate this candidate. End the campaign and reassess from the verified build.")
+        return answer("start_next_campaign", "Campaign round limit reached; not a session limit.",
+                      "Integrate if justified, end campaign and reassess opportunities.")
     if record.get("failures"):
         return answer("investigate_regression", "; ".join(record["failures"]),
                       "Reject this build; diagnose from the last verified build within campaign limits.")
@@ -220,9 +227,6 @@ def decide(state, now):
             return answer("try_smaller_improvement", "Historical campaign duration exceeds development time.",
                           "Start a smaller valuable objective with --estimate or finalize.")
         return answer("start_next_campaign", "No active campaign.", "Select the highest-value feasible objective.")
-    if len(rounds) >= state["maxRounds"]:
-        return answer("start_next_campaign", "Campaign round limit reached; not a session limit.",
-                      "Integrate if justified, end campaign and reassess opportunities.")
     window = state["plateauWindow"]
     if len(rounds) >= window and all(state["candidates"][r]["flat"] for r in rounds[-window:]):
         return answer("pivot_objective", f"{window} comparable rounds without meaningful gains.",

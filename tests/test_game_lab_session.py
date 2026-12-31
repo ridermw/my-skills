@@ -108,6 +108,23 @@ class Sessions(unittest.TestCase):
     def test_hero_means(self):
         self.replay_means([6.17, 6.31, 6.72, 6.97])
 
+    def test_campaign_cap_preserves_failed_gates_and_regressions(self):
+        gl.save_json(self.lab / "config.json", dict(self.cfg, maxRounds=1))
+        self.start()
+        self.p95 = 80
+        failed = self.round("slow", 10)
+        self.assertEqual(failed["decision"], "start_next_campaign")
+        self.assertTrue(failed["sessionMayContinue"])
+        self.keep("slow", error="gate")
+        self.cli("campaign", "end", "--outcome", "abandoned", "--reason", "slow")
+        self.campaign("art")
+        self.p95 = 17
+        regressed = self.round("pretty", [2, 10, 8])
+        self.assertEqual(regressed["decision"], "start_next_campaign")
+        self.assertEqual(regressed["evidence"]["categoryRegressions"], {"motion": -3})
+        self.keep("pretty", error="regression")
+        self.assertEqual(self.cli("session", "resume")["integrated"], "baseline")
+
     def test_flat_median_target_progress_and_session_restart(self):
         self.start([4, 6, 6])
         self.round("a", [4, 6, 6])
@@ -343,7 +360,8 @@ class Sessions(unittest.TestCase):
         self.score("c", [1, 2, float("nan")], error="score")
         result = self.score("c", 9, "--metrics", json.dumps({"input-lag-ms": {
             "value": 300, "max": 100, "kind": "input", "evidence": "traversal"}}))
-        self.assertEqual(result["decision"], "investigate_regression")
+        self.assertEqual(result["decision"], "start_next_campaign")
+        self.assertIn("input-lag-ms", result["reason"])
         self.keep("c", error="gate")
 
     def test_atomic_promotion_pruning_and_recovery(self):
@@ -499,7 +517,8 @@ class Sessions(unittest.TestCase):
         self.round("a", 6, "--metrics", metric(89))
         self.assertEqual(self.round("b", 6, "--metrics", metric(55))["decision"], "continue_campaign")
         result = self.round("c", 10)
-        self.assertEqual(result["decision"], "investigate_regression")
+        self.assertEqual(result["decision"], "start_next_campaign")
+        self.assertIn("Missing or changed gameplay gate: lag-ms", result["reason"])
         self.keep("c", error="gate")
 
     def test_plateau_pivot_smaller_campaign_and_offline_morning_report(self):
