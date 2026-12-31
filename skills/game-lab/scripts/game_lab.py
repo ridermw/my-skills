@@ -619,6 +619,8 @@ def prune_lab(lab_dir: Path, keep_last: int = 2, *, preserve=()) -> dict[str, An
 
 def pack_showcase(lab_dir: Path, out_dir: Path, title: str = "Game Lab Showcase", *, report=None,
                   report_html="") -> dict[str, Any]:
+    from lab_report import reviewer_label
+
     rounds_dir = lab_dir / "rounds"
     baseline_dir = rounds_dir / ((report["baseline"] or "baseline") if report else "baseline")
     best_dir = rounds_dir / ((report["integrated"] or "best") if report else "best")
@@ -664,12 +666,15 @@ def pack_showcase(lab_dir: Path, out_dir: Path, title: str = "Game Lab Showcase"
 
     score_rows = ""
     for r in ledger.get("rounds", []):
-        means = ", ".join(f"{k}: {v}" for k, v in (r.get("reviewerMeans") or {}).items())
+        means = "<br>".join(f"{reviewer_label(k)}: {html.escape(str(v))}"
+                            for k, v in (r.get("reviewerMeans") or {}).items())
+        if r.get("disclosure"):
+            means += f'<br><small>{html.escape(r["disclosure"])}</small>'
         score_rows += (
             f"<tr><td>{html.escape(str(r.get('round', '')))}</td>"
             f"<td>{r.get('overallMean', '')}</td>"
             f"<td>{r.get('overallMedian', '')}</td>"
-            f"<td>{html.escape(means)}</td></tr>"
+            f"<td>{means}</td></tr>"
         )
 
     pairs_js = json.dumps(pairs).replace("<", "\\u003c")
@@ -714,7 +719,7 @@ th,td{{padding:8px 10px;border-bottom:1px solid #243944;text-align:left}}th{{col
 <section>
 <h2>Council scores</h2>
 <table><thead><tr><th>Round</th><th>Mean</th><th>Median</th><th>Reviewers</th></tr></thead><tbody>{score_rows}</tbody></table>
-<p class="muted">Independent agent scores, not human playtester ratings. Any audio checks are waveform measurements, not listening by ear.</p>
+<p class="muted">Council scores are not human playtester ratings. Waveform measurements do not establish listening by ear.</p>
 </section>
 </main>
 <script>
@@ -1059,12 +1064,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("score", help="Record council scores and compute plateau/stop decision")
     sp.add_argument("round", help="Round name")
-    sp.add_argument("--scores", required=True, help='JSON keyed by reviewer model name, e.g. \'{"Claude Opus 4.6":[4,6]}\'')
+    sp.add_argument("--scores", required=True, help='JSON keyed by role (short model), e.g. \'{"Art direction (Opus)":[4,6]}\'')
     sp.add_argument("--max-rounds", type=int, default=0)
     sp.add_argument("--plateau-delta", type=float, default=None)
     sp.add_argument("--plateau-window", type=int, default=0)
     sp.add_argument("--experiment", action="store_true", help="Session: compare without advancing rounds")
-    sp.add_argument("--evidence", help="Session: same model names as --scores, each mapped to a list of {kind,ref} observations")
+    sp.add_argument("--evidence", help="Session: same reviewer keys as --scores, each mapped to a list of {kind,ref} observations")
     sp.add_argument("--disclosure", help="Session: explain fewer than three reviewers")
     sp.add_argument("--metrics", help="Session: JSON scenario observations (see SKILL.md)")
     sp.set_defaults(func=cmd_score)

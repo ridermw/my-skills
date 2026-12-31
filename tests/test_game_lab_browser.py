@@ -27,7 +27,7 @@ class OvernightReplay(unittest.TestCase):
         start = datetime(2027, 1, 1, 23, tzinfo=timezone(timedelta(hours=-8)))
         play = root / "play.html"
         lab = root / ".game-lab"
-        models = ("GPT-5.4 (synthetic)", "Claude Opus 4.6 (synthetic)", "Gemini 3.1 Pro (synthetic)")
+        reviewers = ("Gameplay (GPT)", "Art direction (Opus)", "Engineering (Gemini)")
 
         def cli(minutes, *args, code=0):
             stamp = (start + timedelta(minutes=minutes)).isoformat()
@@ -48,8 +48,8 @@ class OvernightReplay(unittest.TestCase):
             self.assertEqual(gate["passed"], not slow)
             if slow:
                 self.assertGreater(gate["timing"]["p95Ms"], 50)
-            return cli(minutes, "score", name, "--scores", json.dumps({model: [score] for model in models}),
-                       "--evidence", json.dumps({model: "Synthetic fixture" for model in models}),
+            return cli(minutes, "score", name, "--scores", json.dumps({key: [score] for key in reviewers}),
+                       "--evidence", json.dumps({key: "Synthetic fixture" for key in reviewers}),
                        "--disclosure", "Synthetic fixture, not actual reviewers")
 
         def keep(minutes, name):
@@ -95,10 +95,13 @@ class OvernightReplay(unittest.TestCase):
         self.assertEqual(report["categoryDelta"], {"fun": 4})
         review = report["candidates"]["waypoints"]["review"]
         page = (out / "Start.html").read_text()
-        for model in models:
-            self.assertIn(model, review["evidence"])
-            self.assertIn(model, review["reviewerMeans"])
-            self.assertIn(model, page)
+        for key in reviewers:
+            self.assertIn(key, review["evidence"])
+            self.assertIn(key, review["reviewerMeans"])
+        self.assertIn("Synthetic fixture, not actual reviewers", page)
+        for section in ("Reviewer evidence", "Council scores"):
+            table = page.split(f"<h2>{section}</h2>", 1)[1].split("</table>", 1)[0]
+            self.assertIn('<strong>Gameplay</strong> <span class="muted">(GPT)</span>', table)
         self.assertEqual(report["finalizationSeconds"], 4260)
         self.assertTrue((out / "move-before.jpg").is_file())
         self.assertTrue((out / "move-after.jpg").is_file())

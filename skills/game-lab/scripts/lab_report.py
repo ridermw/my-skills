@@ -8,11 +8,21 @@ from pathlib import Path
 from lab_policy import category_losses, compare, constraints, evidence_kinds, instant
 
 
-def table(headers, rows):
+def reviewer_label(name):
+    role, _, model = name.rpartition(" (")
+    if not role or not model.endswith(")") or not model[:-1].strip():
+        return escape(name)
+    return f'<strong>{escape(role)}</strong> <span class="muted">({escape(model[:-1])})</span>'
+
+
+def table(headers, rows, *, reviewer_column=None):
     def row(tag, cells):
-        return "<tr>" + "".join(
-            f"<{tag}>{escape(str(value if value is not None else '-'))}</{tag}>" for value in cells
-        ) + "</tr>"
+        content = []
+        for index, value in enumerate(cells):
+            text = str(value if value is not None else "-")
+            label = reviewer_label(text) if tag == "td" and index == reviewer_column else escape(text)
+            content.append(f"<{tag}>{label}</{tag}>")
+        return "<tr>" + "".join(content) + "</tr>"
 
     return ('<div style="overflow:auto"><table><thead>' + row("th", headers) +
             "</thead><tbody>" + "".join(row("td", cells) for cells in rows) + "</tbody></table></div>")
@@ -56,7 +66,7 @@ def render(report):
         ["Round", "Reviewer", "Reported observations"],
         ((name, reviewer, ", ".join(sorted(evidence_kinds(refs))))
          for name, record in report["candidates"].items()
-         for reviewer, refs in record.get("review", {}).get("evidence", {}).items()))
+         for reviewer, refs in record.get("review", {}).get("evidence", {}).items()), reviewer_column=1)
     html += "<h2>Builds and performance</h2>" + table(
         ["Round", "Disposition", "Reason", "Median / p95 ms", "Lab evidence", "Artifact"],
         ((name, r["status"], r["reason"], f'{r["timing"]["medianMs"]} / {r["timing"]["p95Ms"]}',
