@@ -27,7 +27,8 @@ class OvernightReplay(unittest.TestCase):
         start = datetime(2027, 1, 1, 23, tzinfo=timezone(timedelta(hours=-8)))
         play = root / "play.html"
         lab = root / ".game-lab"
-        reviewers = ("Gameplay (GPT)", "Art direction (Opus)", "Engineering (Gemini)")
+        models = {"Gameplay": "GPT-5.4", "Art direction": "Claude Opus 4.6", "Engineering": "Gemini 3.1 Pro"}
+        reviewers = [f"{role} ({model})" for role, model in models.items()]
 
         def cli(minutes, *args, code=0):
             stamp = (start + timedelta(minutes=minutes)).isoformat()
@@ -101,7 +102,8 @@ class OvernightReplay(unittest.TestCase):
         self.assertIn("Synthetic fixture, not actual reviewers", page)
         for section in ("Reviewer evidence", "Council scores"):
             table = page.split(f"<h2>{section}</h2>", 1)[1].split("</table>", 1)[0]
-            self.assertIn('<strong>Gameplay</strong> <span class="muted">(GPT)</span>', table)
+            for role, model in models.items():
+                self.assertIn(f'<strong>{role}</strong> <span class="muted">({model})</span>', table)
         self.assertEqual(report["finalizationSeconds"], 4260)
         self.assertTrue((out / "move-before.jpg").is_file())
         self.assertTrue((out / "move-after.jpg").is_file())

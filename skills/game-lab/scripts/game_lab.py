@@ -1064,7 +1064,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("score", help="Record council scores and compute plateau/stop decision")
     sp.add_argument("round", help="Round name")
-    sp.add_argument("--scores", required=True, help='JSON keyed by role (short model), e.g. \'{"Art direction (Opus)":[4,6]}\'')
+    sp.add_argument("--scores", required=True, help='JSON keyed by role (full model name and version), e.g. \'{"Art direction (Claude Opus 4.6)":[4,6]}\'')
     sp.add_argument("--max-rounds", type=int, default=0)
     sp.add_argument("--plateau-delta", type=float, default=None)
     sp.add_argument("--plateau-window", type=int, default=0)
