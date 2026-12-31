@@ -18,6 +18,8 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "skills/game-lab/scripts"
 sys.path.insert(0, str(SCRIPTS))
 import game_lab as gl
 
+REVIEWERS = {"GPT-5.4": "input", "Claude Opus 4.6": "sheet", "Gemini 3.1 Pro": "timing"}
+
 
 class Sessions(unittest.TestCase):
     def setUp(self):
@@ -74,9 +76,9 @@ class Sessions(unittest.TestCase):
 
     def score(self, name, value, *options, **kwargs):
         vector = value if isinstance(value, list) else [value] * 3
-        scores = {key: vector for key in ("a", "b", "c")}
+        scores = {key: vector for key in REVIEWERS}
         return self.cli("score", name, "--scores", json.dumps(scores), "--evidence",
-                        '{"a":"input","b":"sheet","c":"timing"}', *options, **kwargs)
+                        json.dumps(REVIEWERS), *options, **kwargs)
 
     def round(self, name, value, *options, **kwargs):
         self.target.write_text(name)
@@ -203,25 +205,25 @@ class Sessions(unittest.TestCase):
         self.cli("session", "start", "--mode", "overnight", "--duration", "8h",
                  "--rubric", "environment,animation,sound")
         self.cli("run", "baseline")
-        refs = {"a": [{"kind": k, "ref": k + ".data"} for k in
+        refs = {"GPT-5.4": [{"kind": k, "ref": k + ".data"} for k in
                       ("screenshot", "contact_sheet", "frame_sequence", "waveform")],
-                "b": [{"kind": "video_playback", "ref": "run.mp4"}],
-                "c": [{"kind": k, "ref": "test"} for k in ("interactive", "listening", "human_playtest")]}
-        scores = {"a": [4, 8, 7], "b": [4, 8, None], "c": [4, 8, 7]}
+                "Claude Opus 4.6": [{"kind": "video_playback", "ref": "run.mp4"}],
+                "Gemini 3.1 Pro": [{"kind": k, "ref": "test"} for k in ("interactive", "listening", "human_playtest")]}
+        scores = {"GPT-5.4": [4, 8, 7], "Claude Opus 4.6": [4, 8, None], "Gemini 3.1 Pro": [4, 8, 7]}
 
         def submit(name, **kwargs):
             return self.cli("score", name, "--scores", json.dumps(scores),
                             "--evidence", json.dumps(refs), **kwargs)
 
         submit("baseline", error="animation")
-        scores["a"][1] = None
+        scores["GPT-5.4"][1] = None
         submit("baseline", error="sound")
-        scores["a"][2] = None
+        scores["GPT-5.4"][2] = None
         submit("baseline")
         self.keep("baseline")
         self.campaign("environment")
         self.cli("run", "pretty")
-        scores.update(a=[10, None, None], b=[10, 5, None], c=[10, 5, 7])
+        scores = {"GPT-5.4": [10, None, None], "Claude Opus 4.6": [10, 5, None], "Gemini 3.1 Pro": [10, 5, 7]}
         result = submit("pretty")
         self.assertGreater(result["overallMean"], 6)
         self.assertEqual(result["decision"], "recommend_restore_best")
@@ -246,8 +248,8 @@ class Sessions(unittest.TestCase):
         self.cli("session", "start", "--mode", "overnight", "--duration", "8h", "--rubric", "environment,animation")
         for name, scores, kind in [("baseline", [4, 8], "video_playback"), ("stills", [10, None], "contact_sheet")]:
             self.cli("run", name)
-            self.cli("score", name, "--scores", json.dumps({k: scores for k in "abc"}),
-                     "--evidence", json.dumps({k: [{"kind": kind, "ref": "route"}] for k in "abc"}))
+            self.cli("score", name, "--scores", json.dumps({k: scores for k in REVIEWERS}),
+                     "--evidence", json.dumps({k: [{"kind": kind, "ref": "route"}] for k in REVIEWERS}))
             if name == "baseline":
                 self.keep(name)
                 self.campaign("environment")
@@ -279,7 +281,7 @@ class Sessions(unittest.TestCase):
         gl.save_json(self.lab / "ledger.json", {"best": None, "rounds": [
             {"round": "old", "overallMedian": 1}, {"round": "second", "overallMedian": 5}]})
         self.cli("session", "start", "--mode", "overnight", "--duration", "8h", error="fresh")
-        result = self.cli("score", "third", "--scores", '{"a":[7]}')
+        result = self.cli("score", "third", "--scores", '{"GPT-5.4":[7]}')
         self.assertEqual(result["decision"], "stop_max_rounds")
         self.assertFalse((self.lab / "session.json").exists())
 
@@ -367,8 +369,8 @@ class Sessions(unittest.TestCase):
         self.cli("session", "start", "--mode", "overnight", "--duration", "8h", "--rubric", "motion,art")
         for name, last in [("baseline", [2, None]), ("test", [None, 8])]:
             self.cli("run", name)
-            result = self.cli("score", name, "--scores", json.dumps({"a": [2, 8], "b": [2, 8], "c": last}),
-                              "--evidence", '{"a":"input","b":"sheet","c":"timing"}')
+            scores = {"GPT-5.4": [2, 8], "Claude Opus 4.6": [2, 8], "Gemini 3.1 Pro": last}
+            result = self.cli("score", name, "--scores", json.dumps(scores), "--evidence", json.dumps(REVIEWERS))
             if name == "baseline":
                 self.keep(name)
                 self.campaign("motion")
@@ -443,8 +445,8 @@ class Sessions(unittest.TestCase):
         self.keep("a", error="regression")
         self.cli("candidate", "reject", "a", "--reason", "lost controls")
         self.cli("run", "b")
-        result = self.cli("score", "b", "--scores", '{"a":[1,6,8],"b":[9,6,8]}',
-                          "--evidence", '{"a":"ref","b":"ref"}', "--disclosure", "two available")
+        result = self.cli("score", "b", "--scores", '{"GPT-5.4":[1,6,8],"Claude Opus 4.6":[9,6,8]}',
+                          "--evidence", '{"GPT-5.4":"ref","Claude Opus 4.6":"ref"}', "--disclosure", "two available")
         self.assertIn("motion", result["evidence"]["uncertain"])
         self.keep("b", error="three")
 
