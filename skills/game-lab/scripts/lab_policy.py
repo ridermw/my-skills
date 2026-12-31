@@ -110,13 +110,22 @@ def category_losses(deltas):
     return {key: deltas[key] for key in sorted(deltas) if deltas[key] <= -2}
 
 
-def compare(before, after, targets, threshold):
+def compare(before, after, rubric, threshold, targets=None):
     """Compare like observations only; disagreement or missing targets break a plateau."""
     left, right = before["review"], after["review"]
+    if targets is None:
+        targets = rubric
     deltas, uncertain, progress, regressions = {}, [], [], []
-    for key in set(left["categories"]).union(right["categories"], targets):
+
+    def contributors(review, index):
+        return {name for name, scores in review["scores"].items() if scores[index] is not None}
+
+    for index, key in enumerate(rubric):
         a, b = left["categories"].get(key), right["categories"].get(key)
-        if not a or not b or a["n"] != b["n"] or a["n"] < 2 or max(a["spread"], b["spread"]) >= 4:
+        if not a and not b and key not in targets:
+            continue
+        if (not a or not b or a["n"] < 2 or max(a["spread"], b["spread"]) >= 4
+                or contributors(left, index) != contributors(right, index)):
             uncertain.append(key)
             continue
         change = round(b["median"] - a["median"], 4)

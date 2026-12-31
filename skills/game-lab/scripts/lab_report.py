@@ -112,7 +112,8 @@ def pack(gl, lab, state, args):
 
     change = {"categoryDelta": {}, "uncertain": state["rubric"]}
     if state["integrated"]:
-        change = compare(records[state["baseline"]], records[state["integrated"]], state["rubric"], state["plateauDelta"])
+        change = compare(records[state["baseline"]], records[state["integrated"]],
+                         state["rubric"], state["plateauDelta"])
     losses = {}
     for name, record in records.items():
         dropped = category_losses(record.get("comparison", {}).get("categoryDelta", {}))

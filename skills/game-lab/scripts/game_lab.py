@@ -628,8 +628,6 @@ def pack_showcase(lab_dir: Path, out_dir: Path, title: str = "Game Lab Showcase"
         raise FileNotFoundError(f"No best round promoted yet ({best_dir}). Run `game-lab keep <round>` first.")
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    if report:
-        save_json(out_dir / "morning.json", report)
     pairs: list[tuple[str, str, str]] = []
     available = not report or all(report["candidates"].get(report[k], {}).get("evidenceStatus") == "available"
                                   for k in ("baseline", "integrated"))
@@ -737,11 +735,32 @@ pairs.forEach(([name,bf,af],i)=>{{
     start_html = out_dir / "Start.html"
     start_html.write_text(page_html, encoding="utf-8")
 
-    # Write SHA256SUMS.txt
-    sums = []
-    for f in sorted(out_dir.iterdir()):
-        if f.is_file() and f.name != "SHA256SUMS.txt":
-            sums.append(f"{sha256_file(f)}  {f.name}")
+    if report:
+        morning = out_dir / "morning.json"
+        try:
+            previous = load_json(morning, {})
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            previous = {}
+        managed = previous.get("packedImages") if isinstance(previous, dict) else None
+        names = {name for _, before, after in pairs for name in (before, after)}
+        images = {name: sha256_file(out_dir / name) for name in sorted(names)}
+        if isinstance(managed, dict):
+            # Never resolve paths from the old report or remove user replacements.
+            for image in out_dir.iterdir():
+                if (image.name in managed and image.name not in images
+                        and re.fullmatch(r"[A-Za-z0-9_-]+-(before|after)\.jpg", image.name)
+                        and not image.is_symlink() and image.is_file()
+                        and sha256_file(image) == managed[image.name]
+                        and not any(image.samefile(out_dir / name) for name in names)):
+                    image.unlink()
+        save_json(morning, dict(report, packedImages=images))
+        files = {**images, start_html.name: sha256_file(start_html), morning.name: sha256_file(morning)}
+        sums = [f"{files[name]}  {name}" for name in sorted(files)]
+    else:
+        sums = []
+        for f in sorted(out_dir.iterdir()):
+            if f.is_file() and f.name != "SHA256SUMS.txt":
+                sums.append(f"{sha256_file(f)}  {f.name}")
     (out_dir / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
 
     return {"outDir": str(out_dir), "startHtml": str(start_html), "shotsPacked": len(pairs)}

@@ -167,6 +167,30 @@ class Sessions(unittest.TestCase):
         (self.lab / "rounds" / verified["round"] / "gate.json").write_text("{}")
         self.cli("session", "finish", "--reason", "completed", "--evidence", "old", error="changed")
 
+    def test_finish_rechecks_verified_configuration(self):
+        self.start()
+        self.cli("session", "finalize")
+        self.cli("session", "verify")
+        other = self.root / "untested.html"
+        other.write_text("untested")
+        gl.save_json(self.lab / "config.json", dict(self.cfg, target=str(other)))
+        self.cli("session", "finish", "--reason", "completed", "--evidence", "old", error="configuration changed")
+        self.assertNotIn("finished", self.state())
+        self.cli("session", "finish", "--reason", "user", "--evidence", "target changed")
+
+    def test_repack_drops_invalidated_images_and_preserves_unrelated_files(self):
+        self.start()
+        self.assertEqual(self.cli("pack")["shotsPacked"], 1)
+        out = self.lab / "showcase"
+        unrelated = out / "personal-before.jpg"
+        unrelated.write_bytes(b"mine")
+        (self.lab / "rounds/baseline/start.jpg").write_bytes(b"changed")
+        self.assertEqual(self.cli("pack")["shotsPacked"], 0)
+        self.assertFalse((out / "start-before.jpg").exists())
+        self.assertFalse((out / "start-after.jpg").exists())
+        self.assertEqual(unrelated.read_bytes(), b"mine")
+        self.assertNotIn(".jpg", (out / "SHA256SUMS.txt").read_text())
+
     def test_repeated_score_is_not_a_new_timeline_event(self):
         self.start()
         self.round("a", 6)
@@ -375,6 +399,21 @@ class Sessions(unittest.TestCase):
                 self.keep(name)
                 self.campaign("motion")
         self.assertEqual(result["evidence"]["progress"], [])
+
+    def test_equal_sample_counts_require_the_same_reviewers(self):
+        self.cli("session", "start", "--mode", "overnight", "--duration", "8h", "--rubric", "motion,art")
+        for name, motion in [("baseline", [2, 4, None]), ("test", [None, 4, 5])]:
+            self.cli("run", name)
+            scores = {key: [value, 6] for key, value in zip(REVIEWERS, motion)}
+            result = self.cli("score", name, "--scores", json.dumps(scores), "--evidence", json.dumps(REVIEWERS))
+            if name == "baseline":
+                self.keep(name)
+                self.campaign("motion")
+        comparison = result["evidence"]
+        self.assertEqual(comparison["uncertain"], ["motion"])
+        self.assertEqual(comparison["categoryDelta"], {"art": 0})
+        self.assertEqual(comparison["progress"], [])
+        self.assertFalse(comparison["flat"])
 
     def test_closed_campaign_cannot_strand_an_accepted_candidate(self):
         self.start()

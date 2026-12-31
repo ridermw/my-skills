@@ -256,6 +256,15 @@ def check_build(gl, record):
         raise ValueError("Recovery artifact changed since integration")
 
 
+def configured_build(lab, state, cfg):
+    if config_digest(cfg) != state["configDigest"]:
+        raise ValueError("Session gate configuration changed")
+    record = state["candidates"][state["integrated"]]
+    if build_path(lab, cfg) != Path(record["target"]):
+        raise ValueError("Target changed since gate")
+    return record
+
+
 def verify(gl, lab, state, cfg, now):
     if not state.get("finalizing") or not state["integrated"]:
         raise ValueError("Finalize with an integrated build first")
@@ -265,11 +274,7 @@ def verify(gl, lab, state, cfg, now):
                              "failures": ["Verification incomplete"]}
     state["updated"] = utc(now)
     gl.save_json(lab / "session.json", state)
-    if config_digest(cfg) != state["configDigest"]:
-        raise ValueError("Session gate configuration changed")
-    record = state["candidates"][state["integrated"]]
-    if build_path(lab, cfg) != Path(record["target"]):
-        raise ValueError("Target changed since gate")
+    record = configured_build(lab, state, cfg)
     best = verified_dir(gl, lab, state, state["integrated"])
     check_build(gl, record)
     if gl.resolve_round_dir(lab, name).exists():
@@ -328,7 +333,7 @@ def select(state, name, record):
     if len(rounds) >= state["maxRounds"]:
         raise ValueError("Campaign boundary reached")
     previous = state["candidates"][rounds[-1] if rounds else campaign["baseline"]]
-    trend = compare(previous, record, campaign["targets"], state["plateauDelta"])
+    trend = compare(previous, record, state["rubric"], state["plateauDelta"], campaign["targets"])
     record["flat"] = trend["flat"] and not (record["failures"] or record["comparison"]["regressions"]
                                              or previous["failures"])
     rounds.append(name)
@@ -364,8 +369,8 @@ def evaluate(state, args, record):
         record["status"] = "experiment" if args.experiment else "scored"
     if record["base"]:
         campaign = active(state)
-        record["comparison"] = compare(state["candidates"][record["base"]], record,
-                                       campaign["targets"], state["plateauDelta"])
+        record["comparison"] = compare(state["candidates"][record["base"]], record, state["rubric"],
+                                       state["plateauDelta"], campaign["targets"])
         if not args.experiment:
             select(state, args.round, record)
     elif args.experiment:
@@ -443,7 +448,7 @@ def protected(state):
     return names - {None}
 
 
-def finish(gl, state, args, now, decision):
+def finish(gl, state, args, now, decision, cfg):
     evidence = required(args.evidence, "termination evidence")
     if args.reason in ("budget", "deadline") and decision != "stop_" + args.reason:
         raise ValueError("Limit not reached")
@@ -457,7 +462,7 @@ def finish(gl, state, args, now, decision):
         verified_dir(gl, lab, state, state["integrated"])
         if evidence_digest(gl, gl.resolve_round_dir(lab, verification["round"])) != verification["digest"]:
             raise ValueError("Final verification evidence changed")
-        check_build(gl, state["candidates"][state["integrated"]])
+        check_build(gl, configured_build(lab, state, cfg))
     if active(state):
         close_campaign(state, now, "abandoned", evidence, args.opportunities)
     state.update(finished=utc(now), reason=args.reason, finishEvidence=evidence,
@@ -496,7 +501,7 @@ def execute(gl, lab, state, args, now, cfg):
                 if getattr(args, key) is not None:
                     state[key] = required(getattr(args, key), key)
         elif args.action == "finish":
-            finish(gl, state, args, now, decision)
+            finish(gl, state, args, now, decision, cfg)
         elif args.action == "verify":
             if not current["sessionMayContinue"]:
                 raise ValueError(decision)
