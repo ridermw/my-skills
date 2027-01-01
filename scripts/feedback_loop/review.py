@@ -59,13 +59,22 @@ def reporter(item: loop.Item, config: dict[str, Any]) -> tuple[str, str | None]:
 def candidates(state: loop.State, status: dict[int, str], config: dict[str, Any]) -> list[list[str]]:
     usable = sorted((i for i in state.items.values() if i.report and i.report.skill
                      and (i.state == "open" or i.reason == "duplicate")), key=lambda i: i.number)
-    # Compare each report directly with approved work. A link in another report must not hide it.
-    decided = [i for i in usable if status.get(i.number) in (loop.APPROVED, loop.BLOCKED)]
-    unchecked = [i for i in usable if i.number not in status and i.labels & {loop.APPROVED, loop.BLOCKED}]
-    usable = [i for i in usable if i not in decided and i not in unchecked and not any(loop.same_problem(i, d) for d in decided)]
+    # Only approved text can hide another report, because a reporter can edit all other text.
+    approved = [i for i in usable if i.number in state.approved]
+    active = [i for i in approved if status.get(i.number) == loop.APPROVED]
+    fixed = [(i, max(fix.merged for fix in state.fixes if i.number in fix.reports)) for i in approved
+             if status.get(i.number) == loop.VERIFYING and any(i.number in fix.reports for fix in state.fixes)]
+
+    def is_new_work(item: loop.Item) -> bool:
+        if status.get(item.number) in (loop.APPROVED, loop.BLOCKED, loop.VERIFYING):
+            return False
+        if item.number not in status and item.labels & {loop.APPROVED, loop.BLOCKED}:
+            return False
+        return not (any(loop.same_problem(item, other) for other in active)
+                    or any(item.created <= merged and loop.same_problem(item, other) for other, merged in fixed))
+
     ranked = []
-    for group in groups(usable):
-        waiting = [i for i in group if status.get(i.number) != loop.VERIFYING]
+    for waiting in groups([i for i in usable if is_new_work(i)]):
         opened = [i for i in waiting if i.state == "open"]
         if not opened:
             continue
@@ -104,9 +113,13 @@ def outcomes(state: loop.State, status: dict[int, str], config: dict[str, Any], 
         days = (now - fix.merged).days
         if item.state != "open" and days > OUTCOME_WINDOW_DAYS:
             continue
-        again = sorted(other.number for other in state.items.values() if other.number != item.number
-                       and other.created > fix.merged and loop.same_problem(item, other))
-        if again:
+        same = sorted((other for other in state.items.values() if other.number != item.number
+                       and loop.same_problem(item, other)), key=lambda other: other.number)
+        again = [other.number for other in same if other.created > fix.merged]
+        older = [other.number for other in same if other.created <= fix.merged and other.state == "open"]
+        if item.state == "open" and item.number not in state.approved:
+            result = "Not known, because the review could not check this report"
+        elif again:
             result = f"**Reported again: {links(again)}.** Check the version in the new report"
         elif state.complete_since and state.complete_since > fix.merged:
             result = "Not known, because the review could not read all reports. See Limits"
@@ -117,6 +130,8 @@ def outcomes(state: loop.State, status: dict[int, str], config: dict[str, Any], 
         else:
             result = f"No new report in {days} days. " + (
                 "An owner can close it with this result" if item.state == "open" else "Closed")
+        if older:
+            result += f". Older similar reports are open: {links(older)}"
         rows.append([f"#{item.number}", f"#{fix.number}", f"`{fix.test}`" if fix.test else "missing", result])
     return rows
 
@@ -140,14 +155,21 @@ def page(state: loop.State, status: dict[int, str], notes: list[str], config: di
 def weekly(api: Api, config: dict[str, Any], skills: set[str], tests: set[str], now: datetime) -> int:
     """Repair missed triage, then update the one tracking issue. Return the number of issues that failed."""
     state = loop.read_state(api, skills, tests)
-    waiting = [i for i in state.items.values() if i.state == "open" and loop.is_managed(i, config)]
+    managed_labels = {loop.PROPOSED, loop.APPROVED, loop.VERIFYING}
+    waiting = [i for i in state.items.values() if i.state == "open"
+               and (loop.is_managed(i, config) or i.labels & managed_labels)]
     # Check approvals first, then new issues, so that a flood cannot hide a withdrawn approval.
     # The random order lets repeated reviews reach each issue when one run cannot check them all.
     random.shuffle(waiting)
     waiting.sort(key=lambda i: (loop.APPROVED not in i.labels, loop.PROPOSED in i.labels))
+    # Keep half of the run for other issues when there are many approvals.
+    first = [i for i in waiting if loop.APPROVED in i.labels][:SWEEP_LIMIT // 2]
+    waiting = first + [i for i in waiting if loop.APPROVED not in i.labels] + [
+        i for i in waiting if loop.APPROVED in i.labels][len(first):]
     # A triage run can be active for an issue that changed now. Two writers could make two comments.
     settled = [i for i in waiting if i.updated < now - TRIAGE_TIME]
-    status = {i.number: name for i in waiting for name in (loop.VERIFYING, loop.BLOCKED) if name in i.labels}
+    status = {i.number: name for i in waiting if loop.is_managed(i, config)
+              for name in (loop.VERIFYING, loop.BLOCKED) if name in i.labels}
     failed: list[int] = []
     checked = 0
     for item in settled[:SWEEP_LIMIT]:
@@ -158,7 +180,6 @@ def weekly(api: Api, config: dict[str, Any], skills: set[str], tests: set[str], 
             found = loop.reconcile(api, config, skills, state, item.number, limit_flood=False)
         except (ApiError, loop.LoopError):
             failed.append(item.number)
-            status.pop(item.number, None)
             continue
         if found:
             status[item.number] = found.status

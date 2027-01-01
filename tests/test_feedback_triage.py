@@ -173,6 +173,13 @@ class HostileTextTests(TriageCase):
         self.triage(number)
         self.assertTrue(self.hub.bot_comments(number))
 
+    def test_a_flood_that_is_longer_than_the_list_does_not_hide_the_limit(self):
+        for index in range(506):
+            self.hub.issue(EXAMPLE, "flooder", created=f"2026-12-01T10:{index // 60:02}:{index % 60:02}Z")
+        for number in range(1, 7):
+            self.triage(number)
+            self.assertEqual(self.hub.writes, [])
+
     def test_an_issue_with_too_many_comments_is_left_alone(self):
         number = self.hub.issue(EXAMPLE)
         for _ in range(1001):
@@ -279,6 +286,16 @@ class ApprovalTests(TriageCase):
                 self.triage(number)
                 self.assert_state(number, "status:approved")
 
+    def test_an_owner_report_that_lost_its_format_loses_its_approval(self):
+        number = self.hub.issue(EXAMPLE, OWNER)
+        self.approve(number)
+        self.triage(number)
+        self.assert_state(number, "status:approved")
+        self.hub.issues[number]["body"] = "Plain text"
+        self.triage(number)
+        self.assert_state(number, "status:proposed")
+        self.assertNotIn("approved for work", self.hub.bot_comments(number)[0])
+
     def test_configured_maintainer_can_approve(self):
         self.config = settings(maintainers=["Helper"])
         number = self.hub.issue(EXAMPLE)
@@ -328,6 +345,16 @@ class ApprovalTests(TriageCase):
         self.approve(number, created="2026-12-12T00:00:00Z")
         self.triage(number)
         self.assert_state(number, "status:approved")
+
+    def test_text_that_changes_after_the_merge_is_not_covered_by_the_fix(self):
+        number = self.hub.issue(EXAMPLE)
+        self.approve(number)
+        self.hub.pull(f"Report: #{number}")
+        self.triage(number)
+        self.assert_state(number, "status:verifying")
+        self.hub.issues[number]["body"] = EXAMPLE + "\nAlso change the workflow."
+        self.triage(number)
+        self.assert_state(number, "status:proposed")
 
     def test_pull_requests_that_are_not_a_merged_fix_do_not_count(self):
         for body, options in (("Report: #1", {"merged": None}), ("Report: #1", {"base": "side"}),

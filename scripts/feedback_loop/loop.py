@@ -76,9 +76,15 @@ class State:
     items: dict[int, Item]
     fixes: list[Fix]
     more_open: bool = False
-    complete_since: datetime | None = None  # None means that the lists contain everything.
+    # Start of the complete data in each list. None means that the list contains everything.
+    issues_since: datetime | None = None
     fixes_since: datetime | None = None
+    approved: set[int] = field(default_factory=set)  # Issues whose current text has a valid approval.
     known_labels: set[str] = field(default_factory=set)
+
+    @property
+    def complete_since(self) -> datetime | None:
+        return max((since for since in (self.issues_since, self.fixes_since) if since), default=None)
 
 
 @dataclass
@@ -140,13 +146,14 @@ def read_state(api: Api, skills: set[str], tests: set[str] = frozenset()) -> Sta
     fixes_since = parse_time(pulls[-1]["updated_at"]) if more_pulls else None
     starts = [parse_time(rows[-1][key]) for rows, more, key in (
         (opened, more_open, "created_at"), (closed, more_closed, "updated_at")) if more]
-    if fixes_since:
-        starts.append(fixes_since)
     return State(items, fixes, more_open, max(starts, default=None), fixes_since)
 
 
 def is_managed(item: Item, config: dict[str, Any]) -> bool:
-    """Plain issues from an approver are ordinary repository work, so the loop does not touch them."""
+    """Plain issues from an approver are ordinary repository work, so the loop does not touch them.
+
+    An approver can also remove the format from a report. Then only the status comment shows that the loop manages it.
+    """
     return item.author != BOT and (item.report is not None or item.author not in config["approvers"])
 
 
@@ -171,16 +178,18 @@ def same_problem(left: Item, right: Item) -> bool:
 
 
 def decide(item: Item, comments: list[dict[str, Any]], state: State, config: dict[str, Any]) -> Decision:
+    """Only approved text can be in verification, because a fix does not cover text that changed after the merge."""
     approval = approved_at(item, comments, config)
-    since = approval or item.created
     if BLOCKED in item.labels:
         status = BLOCKED
-    elif any(item.number in fix.reports and fix.merged > since for fix in state.fixes):
+    elif approval is None:
+        status = PROPOSED
+    elif any(item.number in fix.reports and fix.merged > approval for fix in state.fixes):
         status = VERIFYING
-    elif VERIFYING in item.labels and state.fixes_since and state.fixes_since > since:
+    elif VERIFYING in item.labels and state.fixes_since and state.fixes_since > approval:
         status = VERIFYING  # The fix can be older than the pull requests that this run read.
     else:
-        status = APPROVED if approval else PROPOSED
+        status = APPROVED
     problems = item.report.problems if item.report else ["Report format"]
     likely = [(report.similar(item.words, other.words), -number) for number, other in state.items.items()
               if number != item.number and same_problem(item, other)]
@@ -247,6 +256,8 @@ def is_flood(item: Item, state: State, config: dict[str, Any]) -> bool:
     """Compare creation times, so that a delayed run gives the same answer."""
     if item.author in config["approvers"]:
         return False
+    if state.issues_since and state.issues_since > item.created - timedelta(days=1):
+        return True  # The lists do not contain all reports of that day.
     earlier = [other for other in state.items.values()
                if (other.created, other.number) < (item.created, item.number) and other.author not in config["approvers"]]
     day = sum(o.author == item.author and o.created > item.created - timedelta(days=1) for o in earlier)
@@ -261,14 +272,16 @@ def reconcile(api: Api, config: dict[str, Any], skills: set[str], state: State, 
     if not raw or "pull_request" in raw or raw["state"] != "open":
         return None
     item = state.items[number] = make_item(raw, skills)
-    if not is_managed(item, config):
+    if item.author == BOT:
         return None
     comments, more = api.pages(f"issues/{number}/comments", COMMENT_PAGES)
+    own = [c for c in comments if login(c["user"]) == BOT and c["body"].startswith(STATUS_MARK)]
+    if not own and not is_managed(item, config):
+        return None
     if more:
         if APPROVED in item.labels:
             api.remove_label(number, APPROVED)
         raise LoopError(f"#{number} has too many comments; an owner must check it")
-    own = [c for c in comments if login(c["user"]) == BOT and c["body"].startswith(STATUS_MARK)]
     status = own[0] if own else None
     known = status or any(login(c["user"]) in config["approvers"] for c in comments)
     if limit_flood and not known and is_flood(item, state, config):
@@ -276,6 +289,8 @@ def reconcile(api: Api, config: dict[str, Any], skills: set[str], state: State, 
         return None
 
     found = decide(item, comments, state, config)
+    if approved_at(item, comments, config):
+        state.approved.add(number)
     skill_labels = {f"skill:{name}" for name in skills}
     wanted = {found.status}
     if item.report and item.report.skill:

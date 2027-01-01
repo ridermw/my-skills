@@ -80,6 +80,20 @@ class CommandTests(unittest.TestCase):
         self.assertIn("`tests/test_feedback_cli.py`", tracking)
         self.assertEqual(self.tokens, {"Bearer test-token"})
 
+    def test_only_a_test_module_counts_as_a_regression_test(self):
+        for path, expected in (("tests/fixtures/feedback/report.md", "missing"), ("tests/skill_scenarios.json", "missing"),
+                               ("tests/helpers/feedback_fixture.py", "missing"),
+                               ("tests/browser/canvas.test.mjs", "`tests/browser/canvas.test.mjs`"),
+                               ("tests/test_game_lab.py::GameLab::test_x", "`tests/test_game_lab.py`")):
+            with self.subTest(path=path):
+                self.hub.issues.clear()
+                self.hub.pulls.clear()
+                number = self.hub.issue(EXAMPLE)
+                self.hub.comment(number, f"sim-factory approve {report.revision(number, 'Wrong summary', EXAMPLE)}", OWNER)
+                self.hub.pull(f"Report: #{number}\nRegression-test: {path}")
+                self.assertEqual(self.run_command("weekly").returncode, 0)
+                self.assertIn(f"| #{number} | #90 | {expected} |", self.hub.issues[max(self.hub.issues)]["body"])
+
     def test_an_event_without_a_plain_issue_number_is_refused(self):
         for event in ({}, {"issue": {"number": "1/../../x"}}, {"issue": {"number": True}}, {"issue": {"number": -1}}, []):
             with self.subTest(event=event):

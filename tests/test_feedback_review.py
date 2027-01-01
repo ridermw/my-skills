@@ -111,6 +111,31 @@ class RankingTests(ReviewCase):
         self.assertEqual([row[1] for row in self.rows("Top candidates")], [f"#{hidden}"])
 
 
+    def test_a_reporter_cannot_hide_a_report_by_editing_a_blocked_or_fixed_issue(self):
+        for status in ("status:blocked", "status:verifying"):
+            with self.subTest(status=status):
+                self.hub = FakeGitHub()
+                victim = self.hub.issue(EXAMPLE, "victim")
+                own = self.hub.issue(OTHER.replace("game-lab", "sync-repos"), "attacker", "Capture stops", labels=[status])
+                self.approve(own)
+                self.hub.pull(f"Report: #{own}")
+                self.hub.issues[own]["body"] = self.hub.issues[own]["body"].replace("_No response_", f"#{victim}")
+                self.review()
+                self.assertIn(f"#{victim}", self.rows("Top candidates")[0][1])
+
+    def test_older_duplicates_of_an_approved_and_fixed_report_are_not_new_work(self):
+        fixed = self.hub.issue(EXAMPLE, "one")
+        older = self.hub.issue(EXAMPLE, "two", created="2026-12-03T00:00:00Z")
+        self.approve(fixed)
+        self.hub.pull(f"Report: #{fixed}\nRegression-test: tests/test_sync.py", "2026-12-05T00:00:00Z")
+        self.review()
+        self.assertEqual(self.rows("Top candidates"), [])
+        self.assertIn(f"#{older}", self.rows("Outcome of merged fixes")[0][3])
+        newer = self.hub.issue(EXAMPLE, "three", created="2026-12-06T00:00:00Z")
+        self.review()
+        self.assertEqual([row[1] for row in self.rows("Top candidates")], [f"#{newer}"])
+
+
 class TrackingIssueTests(ReviewCase):
     def test_a_flood_cannot_hide_a_changed_approval(self):
         number = self.hub.issue(EXAMPLE, "one", created="2026-10-01T00:00:00Z", labels=["status:approved"])
@@ -118,6 +143,13 @@ class TrackingIssueTests(ReviewCase):
             self.hub.issue("noise", f"user{index}")
         self.review()
         self.assertNotIn("status:approved", self.hub.names(number))
+
+    def test_many_approved_items_do_not_stop_the_triage_of_new_reports(self):
+        for index in range(110):
+            self.approve(self.hub.issue(OTHER + str(index), OWNER, labels=["status:approved"]))
+        number = self.hub.issue(EXAMPLE)
+        self.review()
+        self.assertIn("status:proposed", self.hub.names(number))
 
     def test_repeated_reviews_reach_each_approved_item(self):
         for index in range(130):
@@ -135,6 +167,25 @@ class TrackingIssueTests(ReviewCase):
         number = self.hub.issue(EXAMPLE, "two")
         self.review()
         self.assertEqual([row[1] for row in self.rows("Top candidates")], [f"#{number}"])
+
+    def test_a_fixed_report_that_failed_its_check_stays_in_the_outcome_table(self):
+        number = self.hub.issue(EXAMPLE, labels=["status:verifying"])
+        self.hub.pull(f"Report: #{number}\nRegression-test: tests/test_sync.py", "2026-12-02T00:00:00Z")
+        self.hub.failing.add(number)
+        self.review()
+        self.assertEqual(self.rows("Top candidates"), [])
+        row = self.rows("Outcome of merged fixes")[0]
+        self.assertEqual(row[0], f"#{number}")
+        self.assertIn("could not check", row[3])
+
+    def test_an_owner_report_that_lost_its_format_loses_its_approval(self):
+        number = self.hub.issue(EXAMPLE, OWNER)
+        self.approve(number)
+        self.review()
+        self.assertIn("status:approved", self.hub.names(number))
+        self.hub.issues[number]["body"] = "Plain text"
+        self.review()
+        self.assertNotIn("status:approved", self.hub.names(number))
 
     def test_a_blocked_report_that_failed_its_check_is_not_a_candidate(self):
         self.hub.failing.add(self.hub.issue(EXAMPLE, labels=["status:blocked"]))
@@ -229,6 +280,7 @@ class StaleTests(ReviewCase):
 class OutcomeTests(ReviewCase):
     def fixed(self, merged="2026-12-01T00:00:00Z", test="tests/test_sync.py", **issue):
         number = self.hub.issue(EXAMPLE, "one", created="2026-11-01T00:00:00Z", **issue)
+        self.approve(number, "2026-11-02T00:00:00Z")
         self.hub.pull(f"Report: #{number}\nRegression-test: {test}\n", merged)
         return number
 

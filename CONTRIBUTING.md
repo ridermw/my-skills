@@ -69,12 +69,15 @@ A change to these headings or values needs a new version number.
    `Report:` links the issue and keeps it open. `Fixes #12` also links it, but closes it at the merge.
 6. **Outcome check.** The weekly review looks for the same problem in reports that are newer than the merge. After 14 days
    without a new report, it tells the owner that the issue can be closed. If the problem returns, it lists the new report.
+   If the text changes after the merge, or if nobody approved it, the issue goes back to `status:proposed`.
+   `Regression-test:` must name a `test_*.py` or `*.test.mjs` file in `tests/`.
 
 The Action owns these labels: `status:proposed`, `status:approved`, `status:verifying`, `status:needs-info`,
 `possible-duplicate`, `possible-secret` and `skill:*`. A label alone does not approve an item. An owner can add
 `status:blocked` to stop an item. To withdraw an approval, add that label or delete the approval comment.
 
-The Action does not change plain issues that the owner or a maintainer writes without the report format.
+The Action does not change plain issues that the owner or a maintainer writes without the report format. If someone
+removes the format from a report that has a status comment, the Action continues to manage it.
 
 ### Limits
 

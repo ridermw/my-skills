@@ -21,7 +21,9 @@ def known_skills() -> set[str]:
 
 
 def known_tests() -> set[str]:
-    return {path.relative_to(ROOT).as_posix() for path in ROOT.glob("tests/**/*") if path.is_file()}
+    """List test modules only. A fixture or a helper does not test anything."""
+    return {path.relative_to(ROOT).as_posix() for pattern in ("test_*.py", "*.test.mjs")
+            for path in ROOT.glob(f"tests/**/{pattern}")}
 
 
 def event_issue() -> tuple[int, bool] | None:
