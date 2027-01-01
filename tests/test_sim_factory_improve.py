@@ -19,6 +19,7 @@ from helpers.sim_factory_fixture import CONFIG, NOW, ROOT, GitFixture, issue, la
 from test_sim_factory_receipts import ReceiptFixture
 
 import factory_benchmark as benchmark
+import factory_claims as claims
 import factory_feedback as feedback
 import factory_improve as improve
 import factory_learn as learn
@@ -362,6 +363,23 @@ class ImproveTests(ReceiptFixture):
         with mock.patch.object(improve, "_benchmark", lose_approval):
             self.refused("status_label", self.round, "Second")
 
+    def test_claim_that_expires_while_a_round_is_written_cannot_record(self):
+        self.change(self.good)
+        clock = [NOW]
+
+        class Slow(claims.ClaimStore):
+            def _commit(store, ledger, data, change):
+                if change.files:
+                    clock[0] = later(hours=1)
+                return super()._commit(ledger, data, change)
+        before = self.store().read_file(self.store().read(), "improve/issue-4.json")
+        with self.assertRaises(claims.Refused) as caught:
+            improve.run_round(self.store(kind=Slow), lambda: self.snap, self.config, 4, owner="worker-a",
+                              token=self.held["token"], idea="reopened", hypothesis="End the old claim",
+                              target="reopened-issue-cannot-write", now=lambda: clock[0])
+        self.assertEqual(caught.exception.code, "claim_expired")
+        self.assertEqual(self.store().read_file(self.store().read(), "improve/issue-4.json"), before)
+
     def test_rejected_hypothesis_returns_only_with_new_cases(self):
         self.change(self.target.read_text() + "\n# No effect.\n")
         self.round("First idea")
@@ -387,10 +405,13 @@ class LimitPolicyTests(unittest.TestCase):
     def test_folder_names_that_lead_to_a_limit_are_limits(self):
         """A symbolic link with one of these names can replace everything below it."""
         for path in (".sim-factory", ".github", "skills", "skills/sim-factory", "skills/sim-factory/scripts", "tests",
-                     "skills/sim-factory/benchmark", "Skills/Sim-Factory/Scripts/factory_queue.py"):
+                     "skills/sim-factory/benchmark", "Skills/Sim-Factory/Scripts/factory_queue.py",
+                     # Python loads these files in the same process as the tests or the benchmark.
+                     "tests/helpers/__init__.py", "tests/helpers", "tests/json.py", "tests/test_other.py",
+                     "json.py", "json/__init__.py"):
             self.assertTrue(improve.is_limit(path), path)
         for path in ("skills/other/scripts/x.py", "README.md", "skills/sim-factory/SKILL.md",
-                     "skills/sim-factory/examples/dry_run.py", "tests/test_other.py"):
+                     "skills/sim-factory/examples/dry_run.py", "docs/tests.md"):
             self.assertFalse(improve.is_limit(path), path)
 
     def test_punctuation_does_not_make_a_new_hypothesis(self):
@@ -470,6 +491,20 @@ class FeedbackTests(GitFixture):
         with self.assertRaisesRegex(queue.FactoryError, "what"):
             self.draft(what="\u200b")
 
+    def test_each_credential_that_the_upstream_parser_knows_is_removed(self):
+        """Build each value from parts, so that secret scanners do not report this file."""
+        for start, end in (("ASIA", "B2" * 8), ("AKIA", "B2" * 8), ("AIza", "x-_9" * 9), ("sk-", "a1" * 20),
+                           ("ghs_", "a1" * 18), ("github_pat_", "a1" * 21), ("xoxb-", "a1" * 8),
+                           ("eyJ", "hbGciOi9.eyJzdWIiOi9.c2lnbmF0dXJl"), ("AccountKey=", "a1" * 22),
+                           ("sig=", "a1" * 22),
+                           ("-----BEGIN RSA PRIVATE ", "KEY-----\nQUJDRA\n\nRUZHSA\n-----END RSA PRIVATE KEY-----")):
+            text = self.draft(what=f"It failed with {start}{end} today")["text"]
+            for part in [start, *end.split()]:
+                self.assertNotIn(part, text, start)
+
+    def test_commit_id_without_a_digit_is_removed(self):
+        self.assertNotIn("deadbeef", self.draft(what="It failed at deadbeef today")["text"])
+
     def test_uncertain_end_of_a_secret_removes_more_and_not_less(self):
         for secret in ('{"password": "prefix \\"quoted\\" HIDDEN"}', 'password: """two\n\nword HIDDEN"""',
                        'password: "first line\nHIDDEN"', "DB_PASSWORD='a\n\nHIDDEN'", "client_secret = one HIDDEN",
@@ -481,6 +516,15 @@ class FeedbackTests(GitFixture):
         self.assertEqual(first, second)
         shutil.rmtree(self.one / ".git/sim-factory")
         self.assertNotIn(first, self.draft()["text"])
+
+    def test_parallel_first_drafts_use_the_same_source_id(self):
+        def other_process(size):
+            with mock.patch.object(feedback.secrets, "token_hex", return_value="a" * 16):
+                self.assertEqual(feedback.source_id(self.one), "a" * 16)
+            return "b" * 16
+        with mock.patch.object(feedback.secrets, "token_hex", side_effect=other_process):
+            self.assertEqual(feedback.source_id(self.one), "a" * 16)
+        self.assertEqual([p.name for p in (self.one / ".git/sim-factory").glob("source-id*")], ["source-id"])
 
     def test_nothing_is_sent_without_the_digest_of_the_exact_text(self):
         sent = []

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 import platform
 import re
@@ -26,22 +27,24 @@ REMOVE_FIRST = (
     (re.compile(r"(\x60{3,}|~{3,}).*?(\1|\Z)", re.S), CODE),
     (re.compile(r"\x60[^\x60\n]*\x60"), CODE),
     (re.compile(r"<!--.*?(-->|\Z)", re.S), ""),
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY.*?(?:-----END[^\n]*|\Z)", re.S), "[secret removed]"),
     (re.compile(r"(?m)^(?: {4}|\t).*\S.*$"), CODE),
     # If the end of a secret is not certain, remove the rest of the paragraph or of the text.
     (re.compile(r"[\"']?[\w-]*(?:password|passwd|pwd|secret|token|credential|authorization|"
-                r"(?:api|access|private)[ _-]?key|connection[ _-]?string)[\w-]*[\"']?\s*[:=]\s*"
+                r"(?:api|access|account|private)[ _-]?key|connection[ _-]?string)[\w-]*[\"']?\s*[:=]\s*"
                 r"(?:\"{3}.*?(?:\"{3}|\Z)|'{3}.*?(?:'{3}|\Z)|\"(?:\\.|[^\"\\])*(?:\"|\Z)|'(?:\\.|[^'\\])*(?:'|\Z))?"
                 r".*?(?=\n[ \t]*\n|\Z)", re.I | re.S), "[secret removed]"),
 )
 REMOVE = (
     (re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.I), "[link removed]"),
     (re.compile(r"\S+@\S+\.\S+"), "[address removed]"),
-    (re.compile(r"\b(gh[a-z]_|github_pat_|sk-|xox[a-z]-|AKIA|eyJ)[\w.-]+"), "[secret removed]"),
+    (re.compile(r"\b(?:(?:gh[a-z]_|github_pat_|sk-|xox[a-z]-|AKIA|AIza|eyJ)[\w.-]+|ASIA[A-Z0-9]{8,}|sig=\S+)"),
+     "[secret removed]"),
     (re.compile(r"\S*[/\\]\S*"), "[path removed]"),
     (re.compile(r"(?<![\w.])\.[A-Za-z][\w.-]*|\b[\w-]+(?:\.[\w-]+)*\." + ENDING + r"\b"), "[file removed]"),
     (re.compile(r"(?<![\w@])@[\w-]+"), "[name removed]"),
     (re.compile(r"#\d+\b"), "[issue removed]"),
-    (re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,}\b", re.I), "[id removed]"),
+    (re.compile(r"\b[0-9a-f]{7,}\b", re.I), "[id removed]"),
 )
 
 
@@ -70,7 +73,15 @@ def source_id(repo: Path) -> str:
     path = local_folder(repo) / "source-id"
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(secrets.token_hex(8), encoding="ascii")
+        value = secrets.token_hex(8)
+        complete = path.with_name(f"source-id.{value}")
+        complete.write_text(value, encoding="ascii")
+        try:
+            os.link(complete, path)  # This shows the complete file, and it never replaces an earlier one.
+        except FileExistsError:
+            pass
+        finally:
+            complete.unlink()
     return path.read_text(encoding="ascii").strip()
 
 

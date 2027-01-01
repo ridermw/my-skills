@@ -86,9 +86,10 @@ def _descendants(root: int) -> list[int]:
     return found
 
 
-def supervise(command: list[str], *, timeout: float, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+def supervise(command: list[str], *, timeout: float, env: dict[str, str] | None = None,
+              cwd: Path | None = None) -> subprocess.CompletedProcess:
     """Run a command. At the time limit, stop it and every process that it started."""
-    process = subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    process = subprocess.Popen(command, env=env, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         out, err = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -218,7 +219,7 @@ class World:
         result = supervise(
             [sys.executable, "-B", "-c", START, str(self.tool), str(step.get("hours", 0)),
              "--config", str(config), "--repo-dir", str(self.clone(step["as"])), *words],
-            env=self.env, timeout=180)
+            env=self.env, timeout=180, cwd=self.root)  # Python also loads modules from the current folder.
         try:
             answer = json.loads(result.stdout)
         except ValueError:

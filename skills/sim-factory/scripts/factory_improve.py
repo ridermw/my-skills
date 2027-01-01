@@ -23,22 +23,21 @@ TOOL = "skills/sim-factory"
 MAX_ROUNDS = 3
 PLATEAU = 2
 MAX_MINUTES = 60
-TEST_RE = re.compile(r"tests/(.*/)?(test_)?sim_factory[^/]*\.py")
 
 
 def is_limit(path: str, tool: str = TOOL) -> bool:
     """Tell if a file can change the approval rules, scoring, permissions or the no-merge rule.
 
-    Any Python module can change all others, so each code, benchmark and test file is a limit. New files
-    are also limits. Only ordinary documents and the examples are not.
+    Any Python module can change all others in its process, so each code, benchmark and test file is a limit.
+    A new file can also replace a standard module. Only documents, the examples and other skills are not limits.
     """
     name = path.casefold()
-    if name.startswith((".github/", ".sim-factory/")) or TEST_RE.fullmatch(name):
+    if name.startswith((".github/", ".sim-factory/", "tests/")):
         return True
     if any(f"{root}/".startswith(f"{name}/") for root in (".github", ".sim-factory", "tests", tool.casefold())):
         return True  # A symbolic link with this name replaces the complete folder.
     if not name.startswith(tool.casefold() + "/"):
-        return False
+        return name.endswith(".py") and not name.startswith(tool.casefold().rpartition("/")[0] + "/")
     local = name[len(tool) + 1:]
     return not (local.startswith("examples/") or (local.endswith(".md") and local != "improving.md"))
 
@@ -156,9 +155,10 @@ def run_round(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], confi
              "verdict": "started", "reason": "the measurement did not finish"}
 
     def reserve(ledger: Ledger, data: dict[str, Any]) -> Change:
-        claims.authorize(data, number, owner, token, now())
+        current = claims.authorize(data, number, owner, token, now())
         rounds = [*check_limits(ledger), entry]
-        return Change(entry, f"Start improvement round #{number}", files={path: _text({"schema": 1, "rounds": rounds})})
+        return Change(entry, f"Start improvement round #{number}", files={path: _text({"schema": 1, "rounds": rounds})},
+                      still_valid=claims.lease_check(current, now))
 
     def finish(outcome: dict[str, Any]) -> dict[str, Any]:
         def change(ledger: Ledger, data: dict[str, Any]) -> Change:
@@ -177,7 +177,8 @@ def run_round(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], confi
                 files[learn.IDEAS_FILE] = _text({"schema": 1, "ideas": [*read_ideas(store, ledger), old]})
             rounds = [r for r in every if r["issueRevision"] == held["revision"]]
             return Change({"round": result, "decision": decide(rounds), "benchmark": outcome},
-                          f"Improvement round #{number}: {result['verdict']}", files=files)
+                          f"Improvement round #{number}: {result['verdict']}", files=files,
+                          still_valid=claims.lease_check(current, now))
         return store.update(change)
 
     store.update(reserve)
