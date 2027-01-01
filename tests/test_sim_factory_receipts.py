@@ -204,6 +204,14 @@ class ValidityTests(ReceiptFixture):
             self.assertTrue(self.codes(held, receipt=bad), change)
         self.assertIn("check_missing", self.codes(held, receipt={**good, "checks": [], "passed": True}))
 
+    def test_receipt_with_absent_or_wrong_fields_is_invalid(self):
+        held = self.work()
+        good = self.receipt(held)["receipt"]
+        for field, value in (("combinedTree", None), ("combinations", [{"passed": False}]), ("combinations", "x"),
+                             ("bases", [{"ref": "main"}]), ("checks", None), ("schema", 2)):
+            self.assertEqual(self.codes(held, receipt={**good, field: value}), ["receipt_invalid"], field)
+        self.assertEqual(self.codes(held, receipt=["not", "a", "receipt"]), ["receipt_invalid"])
+
     def test_receipt_for_other_commands_is_not_valid(self):
         held = self.work()
         self.receipt(held)

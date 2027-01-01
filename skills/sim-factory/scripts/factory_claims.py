@@ -155,6 +155,8 @@ def authorize(data: dict[str, Any], number: int, owner: str, token: str, now: da
 def check_scope(snapshot: dict[str, Any], config: dict[str, Any], held: dict[str, Any]) -> dict[str, Any]:
     """Check that the claimed revision is still the approved revision."""
     item = find_issue(snapshot, held["issue"])
+    if snapshot.get("complete") is not True:
+        raise Refused("snapshot_incomplete", "the queue was not read completely, so the scope is not certain")
     if item["state"] == "OPEN" and queue.is_finished(held, item):
         raise Refused("already_merged", f"branch {held['branch']} is merged. Stop work on it.")
     if queue.revision(item) != held["revision"]:
@@ -220,7 +222,9 @@ def claim(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], config: d
             "token": f"{serial}-{secrets.token_hex(6)}", "paths": queue.declaration(item)["paths"],
             "branch": old["branch"] if take_over else f"{config['branchPrefix']}issue-{number}-{serial}",
             "head": old["head"] if take_over else None,
-            "workers": [*(old["workers"] if take_over else []), owner],
+            # A person that worked on this issue before is never an independent reviewer of it.
+            "workers": list(dict.fromkeys([*(old["workers"] if old else []), owner])),
+            "accounts": list(dict.fromkeys([*(old["accounts"] if old else []), config["account"]])),
             "claimedAt": format_time(time_now), "expiresAt": _lease_end(config, time_now),
             "checkpoint": old["checkpoint"] if same_scope else None,
             "previous": {key: old[key] for key in ("owner", "token", "state", "revision", "branch", "head",

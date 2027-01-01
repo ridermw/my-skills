@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 from helpers.sim_factory_fixture import ROOT
@@ -39,6 +40,18 @@ class ExampleTests(unittest.TestCase):
 
     def test_docs_site(self):
         self.check("docs-site", base="trunk", prefix="work/", commit_length=64, next_issue=2)
+
+    def test_link_check_reads_each_link_on_a_line(self):
+        script = EXAMPLES / "docs-site" / "project" / "check_links.sh"
+        with tempfile.TemporaryDirectory() as folder:
+            pages = Path(folder) / "pages"
+            pages.mkdir()
+            page = pages / "index.md"
+            for text, code in (("[a](index.md) [b](index.md)", 0), ("[a](absent.md) [b](index.md)", 1),
+                               ("[a](index.md) [b](absent.md)", 1), ("[a](https://example.com/absent.md)", 0)):
+                page.write_text(text + "\n")
+                result = subprocess.run(["sh", str(script)], cwd=folder, capture_output=True)
+                self.assertEqual(result.returncode, code, text)
 
     def test_examples_share_no_policy_values(self):
         web, docs = (json.loads((EXAMPLES / n / "config.json").read_text()) for n in ("web-service", "docs-site"))

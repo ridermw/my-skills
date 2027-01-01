@@ -251,7 +251,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--commit", help="Commit to push to the work branch")
     sub.add_argument("--note", help="What is complete")
     sub.add_argument("--next", help="What the next worker must do")
-    sub = add("release", cmd_release, "Submit for review or abandon", issue=True, writes=True, token=True, queue=False)
+    sub = add("release", cmd_release, "Submit for review or abandon", issue=True, writes=True, token=True,
+              queue=False)
     sub.add_argument("--outcome", required=True, choices=("review", "abandon"))
     sub = add("receipt", cmd_receipt, "Run the configured checks on the combined result (SF-03)",
               issue=True, writes=True, token=True)
@@ -268,7 +269,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--report", required=True, metavar="FILE", help="Text file with the findings")
     sub = add("review", cmd_review, "Show if a pull request is ready for a person to merge (SF-04)", issue=True)
     sub.add_argument("--pr", type=int, required=True)
-    sub.add_argument("--rerun", action="store_true", help="Run the configured commands again, and do not trust the receipt")
+    sub.add_argument("--rerun", action="store_true",
+                     help="Run the configured commands again, and do not trust the receipt")
     sub = add("init", cmd_init, "Write a local config file for this project", queue=False)
     sub.add_argument("--approver", action="append", default=[], metavar="LOGIN")
     sub.add_argument("--check", action="append", default=[], metavar="NAME=COMMAND")

@@ -113,12 +113,28 @@ class BlockerTests(ReviewFixture):
         for change in ({"headCommit": "f" * 40}, {"checks": "FAILURE"}, {"unresolvedThreads": 1}, {"closes": []},
                        {"reviews": [{"author": "peer", "state": "CHANGES_REQUESTED", "commit": "0"}]}):
             self.assertEqual(after_first(lambda: {**self.good, **change}), ["changed_during_review"], change)
+        self.assertEqual(after_first(lambda: self.snap.update(complete=False)), ["changed_during_review"])
+        self.snap["complete"] = True
         self.assertEqual(after_first(lambda: self.snap["issues"][0]["labels"].append("status:blocked")),
                          ["changed_during_review"])
         self.assertEqual(after_first(lambda: self.claim(5, repo=self.two, owner="worker-b") and None),
                          ["changed_during_review"])
         self.assertEqual(after_first(lambda: self.move_base({"docs.md": "new\n"}) and None),
                          ["changed_during_review"])
+
+    def test_push_during_the_review_is_a_blocker_when_github_answers_late(self):
+        def read_pull(calls=[]):
+            calls.append(1)
+            if len(calls) == 2:
+                rogue = self.commit(self.one, {"src/m4/a.ts": "rogue\n"})
+                self.git(self.one, "push", "-q", "origin", f"{rogue}:refs/heads/{self.held['branch']}")
+            return self.good
+        result = reviews.review(self.store(), lambda: self.snap, read_pull, self.config, 4, now=lambda: NOW)
+        self.assertEqual([b["code"] for b in result["blockers"]], ["changed_during_review"])
+
+    def test_incomplete_queue_is_a_blocker(self):
+        self.snap["complete"] = False
+        self.assertEqual(self.blockers(self.held, self.good), ["snapshot_incomplete"])
 
     def test_review_runs_no_configured_command_without_rerun(self):
         marker = self.root / "executed"
@@ -188,6 +204,18 @@ class GitHubReviewSourceTests(ReviewFixture):
         ):
             pull = self.pull(held, reviews=[{"author": author, "state": state, "commit": commit}])
             self.assertEqual(self.blockers(held, pull), expected, (author, state))
+
+    def test_worker_account_cannot_approve_a_pull_request_that_another_account_opened(self):
+        self.config["reviewSource"] = "github"
+        held = self.work()
+        self.release(held, "review")
+        self.config["account"] = "second-bot"
+        held = self.claim(4, repo=self.two, owner="worker-b", take_over=held["token"])
+        self.receipt(held, repo=self.two)
+        self.release(held, "review", repo=self.two)
+        for author, expected in (("factory-bot", ["review_missing"]), ("Second-Bot", ["review_missing"]), ("peer", [])):
+            opinion = [{"author": author, "state": "APPROVED", "commit": held["head"]}]
+            self.assertEqual(self.blockers(held, self.pull(held, author="maintainer", reviews=opinion)), expected, author)
 
     def test_newest_opinion_of_each_reviewer_counts(self):
         self.config["reviewSource"] = "github"

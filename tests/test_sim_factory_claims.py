@@ -217,6 +217,9 @@ class FenceTests(ClaimFixture):
 
     def test_changed_or_unapproved_scope_stops_writes(self):
         held = self.claim()
+        self.snap["complete"] = False
+        self.refused("snapshot_incomplete", self.checkpoint, held, note="x")
+        self.snap["complete"] = True
         self.snap["issues"][0]["body"] += "\nMore scope."
         self.refused("revision_changed", self.checkpoint, held, note="x")
         self.snap["issues"][0] = issue(4, approved=False)
@@ -260,6 +263,7 @@ class ResumeTests(ClaimFixture):
         self.assertEqual(self.release(old, "abandon")["state"], "released")
         new = self.claim(repo=self.two, owner="worker-b")
         self.assertNotEqual(new["branch"], old["branch"])
+        self.assertEqual(new["workers"], ["worker-a", "worker-b"])
 
     def test_work_in_review_can_be_returned_to_a_worker_without_waiting(self):
         old = self.claim()
@@ -339,6 +343,13 @@ class ClaimCommandTests(ClaimFixture):
         """A fixture can contain false approvals, so it must not control a real repository."""
         self.git(self.one, "remote", "set-url", "origin", "https://github.example.com/example/service.git")
         self.assertIn("local", self.run_cli("claim", "4", "--owner", "a", "--apply", code=1))
+
+    def test_second_push_address_cannot_receive_a_claim(self):
+        """Git pushes to each address, but shows only the first one by default."""
+        self.git(self.one, "remote", "set-url", "--push", "origin", str(self.remote))
+        self.git(self.one, "remote", "set-url", "--add", "--push", "origin",
+                 "https://github.example.com/example/service.git")
+        self.assertIn("one push address", self.run_cli("claim", "4", "--owner", "a", "--apply", code=1))
 
     def test_malformed_queue_is_a_clear_error(self):
         self.source.write_text(json.dumps({"schema": 1, "issues": [{"number": 4}]}))

@@ -88,7 +88,11 @@ def is_ancestor(repo: Path, old: str, new: str) -> bool:
 
 
 def remote_url(repo: Path, remote: str, *, push: bool = False) -> str:
-    return git(repo, "remote", "get-url", *(["--push"] if push else []), remote)
+    """Return the one address of a remote. Git pushes to all addresses, but shows only the first by default."""
+    urls = git(repo, "remote", "get-url", "--all", *(["--push"] if push else []), remote).splitlines()
+    if len(urls) != 1:
+        raise FactoryError(f"remote {remote} must have one {'push' if push else 'fetch'} address, not {len(urls)}")
+    return urls[0]
 
 
 def default_branch(repo: Path, remote: str) -> str:

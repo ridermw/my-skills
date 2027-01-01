@@ -276,14 +276,23 @@ def record(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], config: 
     return {"receipt": store.update(decide), "evidence": str(evidence)}
 
 
+def _check_format(receipt: dict[str, Any]) -> None:
+    valid = (receipt["schema"] == 1 and isinstance(receipt["combinedTree"], str)
+             and isinstance(receipt["checks"], list) and bool(receipt["bases"])
+             and all(isinstance(b["ref"], str) and isinstance(b["commit"], str) for b in receipt["bases"])
+             and all(isinstance(c["passed"], bool) and isinstance(c["with"]["ref"], str)
+                     for c in receipt["combinations"]))
+    if not valid:
+        raise ValueError("unknown format")
+
+
 def problems(store: ClaimStore, receipt: dict[str, Any] | None, held: dict[str, Any],
              config: dict[str, Any]) -> list[dict[str, str]]:
     """Check a receipt against the current claim, the config and the branches on the server."""
     if receipt is None:
         return [reason("receipt_missing", f"no receipt for commit {(held['head'] or 'none')[:12]}")]
     try:
-        if receipt["schema"] != 1 or not receipt["bases"]:
-            raise ValueError("unknown format")
+        _check_format(receipt)
         found = []
         for field, expected, code in (("issueRevision", held["revision"], "receipt_revision"),
                                       ("commit", held["head"], "receipt_commit"),

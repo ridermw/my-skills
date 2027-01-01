@@ -274,6 +274,10 @@ class ConfigTests(unittest.TestCase):
                     "refs/heads/sim-factory/issue-1-1", "refs/heads/sim-factory"):
             with self.assertRaisesRegex(queue.FactoryError, "claimRef"):
                 queue.check_config({**CONFIG, "claimRef": ref})
+        for change in ({"branchPrefix": "main/"}, {"claimRef": "refs/heads/main/claims"},
+                       {"base": "team/main", "claimRef": "refs/heads/team"}):
+            with self.assertRaises(queue.FactoryError, msg=change):
+                queue.check_config({**CONFIG, **change})
         for ref in ("refs/heads/coordination/claims", "refs/team/claims"):
             queue.check_config({**CONFIG, "claimRef": ref})
 

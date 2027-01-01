@@ -100,13 +100,15 @@ def check_config(raw: dict[str, Any]) -> dict[str, Any]:
             and not config["remote"].startswith("-"), "remote: give a Git remote name")
     require(isinstance(config["branchPrefix"], str), "branchPrefix: must be text")
     work = check_ref(config["branchPrefix"] + "issue-1", "branchPrefix")[:-1]
-    require(not config["base"].startswith(work), "base: name is used for work branches")
+    require(not config["base"].startswith(work) and not work.startswith(config["base"] + "/"),
+            "branchPrefix: work branches and the base cannot share this name")
     claim_ref = check_ref(config["claimRef"], "claimRef")
     branch = claim_ref[len("refs/heads/"):] if claim_ref.startswith("refs/heads/") else None
     require(claim_ref.count("/") >= 2 and claim_ref.startswith("refs/") and not claim_ref.startswith(RESERVED_REFS),
             "claimRef: use a full ref such as refs/sim-factory/claims")
-    require(branch is None or not (branch == config["base"] or branch.startswith(work)
-                                   or work.startswith(branch + "/")),
+    require(branch is None or not (branch == config["base"] or branch.startswith((work, config["base"] + "/"))
+                                   or work.startswith(branch + "/")
+                                   or config["base"].startswith(branch + "/")),
             "claimRef: this branch name is used for the base or for work")
     for field, values in (("approvalRule", ("label", "comment")), ("dependencyRule", ("merged", "completed")),
                           ("undeclaredPaths", ("whole-repo", "refuse")), ("reviewSource", ("recorded", "github"))):

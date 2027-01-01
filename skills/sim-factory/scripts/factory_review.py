@@ -49,8 +49,9 @@ def _github_review_problems(pull: dict[str, Any], held: dict[str, Any], required
     against = [e["author"] for e in newest.values() if e["state"] == "CHANGES_REQUESTED"]
     if against:
         return [reason("changes_requested", f"{', '.join(against)} requested changes on GitHub")]
-    author = (pull["author"] or "").casefold()
-    if required and not any(e["state"] == "APPROVED" and e["commit"] == held["head"] and name != author
+    # The account that opens a pull request can be different from the account that did the work.
+    workers = {name.casefold() for name in [pull["author"] or "", *held["accounts"]]}
+    if required and not any(e["state"] == "APPROVED" and e["commit"] == held["head"] and name not in workers
                             for name, e in newest.items()):
         return [reason("review_missing", "no other account approved this commit on GitHub")]
     return []
@@ -83,7 +84,9 @@ def review(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], read_pul
     item = claims.find_issue(snapshot, number)
     base_before = remote_tip(store.repo, store.remote, receipts.heads(config["base"]))
     blockers = queue.approval_problems(item, config)
-    notes = []
+    if snapshot.get("complete") is not True:
+        blockers.append(reason("snapshot_incomplete", "the queue was not read completely"))
+    notes, branch_tip = [], None
     if not held or held["state"] == "released":
         blockers.append(reason("claim_missing", f"no worker claimed #{number} with this tool"))
     else:
@@ -135,7 +138,11 @@ def review(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], read_pul
     gates = sorted(set(item["labels"]) & set(config["labels"]["humanGates"]))
     if gates:
         notes.append(reason("human_gate", f"a person must accept: {', '.join(gates)}"))
-    if (read_pull() != pull or claims.find_issue(read_queue(), number) != item or store.read().oid != ledger.oid
+    pull_again, snapshot_again = read_pull(), read_queue()
+    if (pull_again != pull or snapshot_again.get("complete") != snapshot.get("complete")
+            or claims.find_issue(snapshot_again, number) != item
+            or (branch_tip and remote_tip(store.repo, store.remote, receipts.heads(held["branch"])) != branch_tip)
+            or store.read().oid != ledger.oid
             or remote_tip(store.repo, store.remote, receipts.heads(config["base"])) != base_before):
         blockers.append(reason("changed_during_review",
                                "the pull request, issue, base or claim changed; run review again"))
