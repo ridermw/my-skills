@@ -38,7 +38,7 @@ you. `--config FILE` uses only that file. In these two cases, no command can wri
 |---|---|
 | `approved` | `status:approved` |
 | `stop` | `status:proposed`, `status:blocked`, `status:verifying` |
-| `inProgress` | `status:in-progress`. Work outside this tool. `select` and `claim` refuse the issue |
+| `inProgress` | `status:in-progress`. Work outside this tool. `select` and `claim` refuse the issue. If `stop` also has this label, only the `inProgress` rule applies |
 | `tracking` | `tracking-only` |
 | `pause` | `sim-factory:pause` |
 | `priority` | `priority:P0` to `priority:P3`, most important first |

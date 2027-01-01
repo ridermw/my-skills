@@ -135,6 +135,8 @@ def check_config(raw: dict[str, Any]) -> dict[str, Any]:
     for field, value in config["labels"].items():
         valid = strings(value) if field in ("stop", "priority", "humanGates") else isinstance(value, str) and value
         require(bool(valid), f"labels: {field} has the wrong type")
+    # An older config can name this label as a stop label. Its own rule also refuses the issue, so use only that one.
+    config["labels"]["stop"] = [name for name in config["labels"]["stop"] if name != config["labels"]["inProgress"]]
     require(isinstance(config["paused"], bool), "paused: use true or false")
     require(strings(config["approvers"]) and bool(config["approvers"]), "approvers: list at least one login")
     require(type(config["leaseMinutes"]) is int and 1 <= config["leaseMinutes"] <= 1440,

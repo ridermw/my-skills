@@ -72,6 +72,14 @@ class FlowTests(unittest.TestCase):
         self.assertEqual([column(result, n) for n in range(1, 6)],
                          ["proposed", "approved", "progress", "verifying", "blocked"])
 
+    def test_in_progress_label_decides_the_column_when_stop_also_has_it(self):
+        labels = {"stop": ["status:proposed", "on hold", "status:in-progress"]}
+        snap = snapshot(issue(1, labels=["status:in-progress"]), issue(2, approved=False, labels=["status:in-progress"]),
+                        issue(3, labels=["on hold"]), issue(4, labels=["on hold", "status:in-progress"]))
+        result = facts(snap, labels=labels, board={"verifying": []})
+        self.assertEqual([column(result, n) for n in (1, 2, 3, 4)], ["progress", "progress", "blocked", "blocked"])
+        self.assertIsNone(result["next"])
+
     def test_approval_comment_needs_no_label(self):
         item = issue(4, approved=False)
         item["approvedRevisions"] = [{"actor": "owner", "revision": queue.revision(item), "at": stamp(NOW)}]

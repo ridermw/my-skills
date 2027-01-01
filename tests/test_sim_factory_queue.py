@@ -246,7 +246,9 @@ class OrderAndOwnershipTests(unittest.TestCase):
 
     def test_work_outside_the_tool_is_not_available(self):
         """A person or another tool can mark its work with a label and have no claim."""
-        for name, labels in (("status:in-progress", {}), ("doing", {"inProgress": "doing"})):
+        older = {"stop": ["on hold", "status:in-progress"]}  # A config from before `inProgress` existed.
+        for name, labels in (("status:in-progress", {}), ("doing", {"inProgress": "doing"}),
+                             ("status:in-progress", older)):
             result = decide(snapshot(issue(4, labels=[name]), issue(5)), labels=labels)
             self.assertEqual((codes(result, 4), chosen(result)), (["in_progress"], 5))
         self.assertEqual(chosen(decide(snapshot(issue(4, labels=["status:in-progress"])),
