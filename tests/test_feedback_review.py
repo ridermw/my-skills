@@ -161,6 +161,19 @@ class RankingTests(ReviewCase):
                 self.review()
                 self.assertEqual([row[1] for row in self.rows("Top candidates")], [f"#{older}"])
 
+    def test_a_closed_report_that_changes_during_its_check_hides_nothing(self):
+        for step in ("/comments?per_page=100&page=1", "/graphql"):
+            with self.subTest(step=step):
+                older = self.closed_fix()
+
+                def edit(method, path):
+                    if path.endswith(step) and "/issues/2/" not in path:
+                        self.hub.issues[1]["body"] = EXAMPLE + "changed"
+
+                self.hub.before = edit
+                self.assertEqual(self.review(), 1)
+                self.assertEqual([row[1] for row in self.rows("Top candidates")], [f"#{older}"])
+
     def test_a_closed_report_that_cannot_be_checked_is_listed_and_hides_nothing(self):
         older = self.closed_fix()
         self.hub.failing.add(1)

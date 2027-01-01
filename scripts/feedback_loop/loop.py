@@ -332,14 +332,16 @@ def reconcile(api: Api, config: dict[str, Any], skills: set[str], state: State, 
     return found
 
 
-def check_closed(api: Api, config: dict[str, Any], skills: set[str], state: State, number: int) -> None:
+def check_closed(api: Api, config: dict[str, Any], state: State, number: int) -> None:
     """Record a closed report if an approver approved its current text and a fix covers it. Write nothing."""
+    item = state.items[number]
     comments, more = api.pages(f"issues/{number}/comments", COMMENT_PAGES)
-    raw = api.get(f"issues/{number}")  # Read the text last, because its author can still edit it.
-    if more or not raw:
+    approval = None if more else approved_at(api, item, comments, config)
+    # Read the text again after all other checks, because its author can still edit it.
+    fresh = api.get(f"issues/{number}")
+    if more or not fresh or report.revision(number, fresh["title"], fresh.get("body")) != report.revision(
+            number, item.title, item.body):
         raise LoopError(f"#{number} could not be checked")
-    item = state.items[number] = make_item(raw, skills)
-    approval = approved_at(api, item, comments, config)
     if approval and is_covered(item, approval, state):
         state.approved.add(number)
 

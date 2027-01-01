@@ -200,7 +200,7 @@ def weekly(api: Api, config: dict[str, Any], skills: set[str], tests: set[str], 
             skipped.append(number)
             continue
         try:
-            loop.check_closed(api, config, skills, state, number)
+            loop.check_closed(api, config, state, number)
         except (ApiError, loop.LoopError):
             failed.append(number)
     notes = []
