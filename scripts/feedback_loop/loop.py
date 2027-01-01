@@ -342,7 +342,8 @@ def check_closed(api: Api, config: dict[str, Any], state: State, number: int) ->
     if more or not fresh or report.revision(number, fresh["title"], fresh.get("body")) != report.revision(
             number, item.title, item.body):
         raise LoopError(f"#{number} could not be checked")
-    if approval and is_covered(item, approval, state):
+    blocked = BLOCKED in {label["name"] for label in fresh["labels"]}  # This label withdraws an approval.
+    if approval and not blocked and is_covered(item, approval, state):
         state.approved.add(number)
 
 

@@ -155,7 +155,8 @@ class RankingTests(ReviewCase):
         self.assertEqual([row[1] for row in self.rows("Top candidates")], [f"#{newer}"])
 
     def test_a_closed_report_hides_others_only_with_the_text_that_was_approved_and_fixed(self):
-        for case in ({"body": EXAMPLE + "changed"}, {"approved": "2026-12-06T00:00:00Z"}):
+        for case in ({"body": EXAMPLE + "changed"}, {"approved": "2026-12-06T00:00:00Z"},
+                     {"labels": [{"name": "status:blocked"}]}):
             with self.subTest(case=list(case)):
                 older = self.closed_fix(**case)
                 self.review()
