@@ -15,6 +15,7 @@ class FakeGitHub:
         self.issues, self.comments, self.pulls, self.labels = {}, {}, [], {"bug", "enhancement", "tracking-only"}
         self.writes, self.reads, self.now, self.failing = [], [], "2026-12-20T00:00:00Z", set()
         self.remaining, self.failing_labels, self.before = 1000, set(), lambda method, path: None
+        self.edited, self.failing_edit_check = set(), False
 
     def issue(self, body, author="reporter", title="Wrong summary", created="2026-12-01T10:00:00Z", labels=(), **more):
         number = more.pop("number", max(self.issues, default=0) + 1)
@@ -26,11 +27,14 @@ class FakeGitHub:
         self.comments[number] = []
         return number
 
-    def comment(self, number, body, author, created="2026-12-02T10:00:00Z", updated=None):
+    def comment(self, number, body, author, created="2026-12-02T10:00:00Z", updated=None, edited=False):
+        key = 1000 + sum(map(len, self.comments.values()))
         self.comments[number].append({
-            "id": 1000 + sum(map(len, self.comments.values())), "body": body, "user": user(author),
+            "id": key, "node_id": f"IC_{key}", "body": body, "user": user(author),
             "created_at": created, "updated_at": updated or created,
         })
+        if edited or updated:
+            self.edited.add(f"IC_{key}")
 
     def pull(self, body, merged="2026-12-10T10:00:00Z", base="main", number=90):
         self.pulls.append({
@@ -53,6 +57,11 @@ class FakeGitHub:
         query = {key: values[0] for key, values in parse_qs(url.query).items()}
         if url.path == "/rate_limit":
             return 200, {"resources": {"core": {"limit": 1000, "remaining": self.remaining}}}
+        if url.path == "/graphql":
+            if self.failing_edit_check:
+                return 200, {"data": None, "errors": [{"message": "SERVER-TEXT"}]}
+            return 200, {"data": {"nodes": [{"id": node, "lastEditedAt": self.now if node in self.edited else None}
+                                            for node in data["variables"]["ids"]]}}
         self.remaining -= 1
         if self.remaining < 0:
             return 403, None

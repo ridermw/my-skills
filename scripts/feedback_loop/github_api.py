@@ -22,6 +22,7 @@ WRITES = (
     ("DELETE", re.compile(rf"issues/{NUMBER}/labels/[A-Za-z0-9%._-]+"), set()),
 )
 Send = Callable[[str, str, Any], "tuple[int, Any]"]
+EDITS_QUERY = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on IssueComment { id lastEditedAt } } }"
 
 
 class ApiError(Exception):
@@ -35,7 +36,7 @@ def http_send(token: str, base: str = "https://api.github.com", pause: float = 0
             base + path, method=method, data=None if data is None else json.dumps(data).encode(),
             headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                      "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "my-skills-feedback"})
-        if method != "GET":
+        if method != "GET" and path != "/graphql":
             time.sleep(pause)
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
@@ -79,6 +80,14 @@ class Api:
         if status != 200:
             raise ApiError(f"GET rate_limit: HTTP {status}")
         return result["resources"]["core"]["remaining"]
+
+    def unedited(self, comments: list[str]) -> set[str]:
+        """Return the comment node IDs that nobody edited. REST times cannot show an edit in the first second."""
+        status, result = self.send("POST", "/graphql", {"query": EDITS_QUERY, "variables": {"ids": comments}})
+        if status != 200 or not isinstance(result, dict) or result.get("errors") or not result.get("data"):
+            raise ApiError("the comment edit check failed")
+        return {node["id"] for node in result["data"]["nodes"]
+                if node and "lastEditedAt" in node and node["lastEditedAt"] is None}
 
     def write(self, method: str, path: str, data: dict[str, Any] | None = None) -> Any:
         if not any(method == verb and pattern.fullmatch(path) and set(data or {}) <= fields

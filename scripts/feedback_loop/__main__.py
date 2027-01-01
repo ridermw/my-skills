@@ -43,7 +43,11 @@ def event_issue() -> tuple[int, bool] | None:
 
 def check(name: str) -> int:
     """Check a report before a person sends it. This command does not use the network or repeat the text."""
-    text = sys.stdin.read() if name == "-" else Path(name).read_text(encoding="utf-8")
+    try:
+        text = sys.stdin.read() if name == "-" else Path(name).read_text(encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        print(f"The command could not read the report: {type(exc).__name__}", file=sys.stderr)
+        return 1
     found = report.parse(text, known_skills())
     problems = [f"correct this section: {name}" for name in (found.problems if found else ["Report format"])]
     problems += [f"remove this possible secret: {kind}" for kind in report.secret_kinds(text)]

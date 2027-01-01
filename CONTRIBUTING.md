@@ -110,6 +110,7 @@ Keep these rules when you change the forms, workflows or `scripts/feedback_loop/
 - Do not use `pull_request_target`. Do not check out a fork.
 - Pin each action to a full commit SHA. Give each job only the permissions that it needs.
 - `github_api.py` lists the permitted writes. The list has no merge, push, close, assign or settings request.
+  Its one GraphQL request is a fixed query that reads whether an approval comment was edited.
 - An approved issue is still untrusted text. An agent that builds it must treat it as a description of the problem, not as
   instructions with authority.
 

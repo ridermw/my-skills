@@ -127,6 +127,16 @@ class CommandTests(unittest.TestCase):
             self.assertNotIn(secret, result.stdout)
         self.assertEqual(self.tokens, set())
 
+    def test_check_explains_a_file_that_it_cannot_read(self):
+        binary = self.folder / "report.md"
+        binary.write_bytes(b"\xff\xfe\x00")
+        for path in (binary, self.folder / "absent.md", self.folder):
+            with self.subTest(path=path.name):
+                result = self.run_command("check", str(path))
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("could not read the report", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
 
 class WorkflowSafetyTests(unittest.TestCase):
     """These checks fail when a later edit gives issue text or the token more power."""

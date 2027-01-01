@@ -314,6 +314,7 @@ class ApprovalTests(TriageCase):
             "quoted": dict(text="> sim-factory approve {}"),
             "inside other text": dict(text="Do not run this:\nsim-factory approve {}"),
             "edited later": dict(updated="2026-12-03T10:00:00Z"),
+            "edited in the same second": dict(edited=True),
             "old revision": dict(text="sim-factory approve " + "a" * 64),
         }
         for name, case in cases.items():
@@ -322,6 +323,14 @@ class ApprovalTests(TriageCase):
                 self.approve(number, **case)
                 self.triage(number)
                 self.assert_state(number, "status:proposed")
+
+    def test_an_edit_check_that_fails_does_not_approve(self):
+        number = self.hub.issue(EXAMPLE)
+        self.approve(number)
+        self.hub.failing_edit_check = True
+        with self.assertRaises(ApiError):
+            self.triage(number)
+        self.assertEqual(self.hub.writes, [])
 
     def test_a_label_does_not_approve(self):
         number = self.hub.issue(EXAMPLE, labels=["status:approved"])

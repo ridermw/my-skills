@@ -157,16 +157,19 @@ def is_managed(item: Item, config: dict[str, Any]) -> bool:
     return item.author != BOT and (item.report is not None or item.author not in config["approvers"])
 
 
-def approved_at(item: Item, comments: list[dict[str, Any]], config: dict[str, Any]) -> datetime | None:
+def approved_at(api: Api, item: Item, comments: list[dict[str, Any]], config: dict[str, Any]) -> datetime | None:
     """Find the latest approval of the current text. An edited comment is not proof of what an approver wrote."""
     current = report.revision(item.number, item.title, item.body)
-    times = []
+    found = {}
     for comment in comments:
         match = APPROVE_RE.fullmatch(report.normal(comment["body"]).strip())
         if (match and match[1] == current and login(comment["user"]) in config["approvers"]
                 and comment["created_at"] == comment["updated_at"]):
-            times.append(parse_time(comment["created_at"]))
-    return max(times, default=None)
+            found[comment["node_id"]] = parse_time(comment["created_at"])
+    if not found:
+        return None
+    unedited = api.unedited(list(found)[-100:])  # GitHub accepts at most 100 IDs in one query.
+    return max((time for node, time in found.items() if node in unedited), default=None)
 
 
 def same_problem(left: Item, right: Item) -> bool:
@@ -177,9 +180,8 @@ def same_problem(left: Item, right: Item) -> bool:
             or report.similar(left.words, right.words) >= SIMILAR)
 
 
-def decide(item: Item, comments: list[dict[str, Any]], state: State, config: dict[str, Any]) -> Decision:
+def decide(item: Item, approval: datetime | None, state: State, config: dict[str, Any]) -> Decision:
     """Only approved text can be in verification, because a fix does not cover text that changed after the merge."""
-    approval = approved_at(item, comments, config)
     if BLOCKED in item.labels:
         status = BLOCKED
     elif approval is None:
@@ -288,7 +290,8 @@ def reconcile(api: Api, config: dict[str, Any], skills: set[str], state: State, 
         print(f"#{number}: the report limit is reached; the weekly review will read this issue")
         return None
 
-    found = decide(item, comments, state, config)
+    approval = approved_at(api, item, comments, config)
+    found = decide(item, approval, state, config)
     skill_labels = {f"skill:{name}" for name in skills}
     wanted = {found.status}
     if item.report and item.report.skill:
@@ -319,7 +322,7 @@ def reconcile(api: Api, config: dict[str, Any], skills: set[str], state: State, 
     for extra in own[1:]:
         api.write("PATCH", f"issues/comments/{extra['id']}", {"body": REPLACED})
     # Record the approval last, so that a failed check never counts as approved.
-    if approved_at(item, comments, config):
+    if approval:
         state.approved.add(number)
     return found
 
