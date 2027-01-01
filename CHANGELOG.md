@@ -4,6 +4,13 @@ All notable changes to the skills in this repo.
 
 ## [Unreleased]
 
+### Added
+- **Feedback loop** — issue forms and report format v1 for bugs, improvements and
+  skill feedback from other repositories. One Action triages reports and updates
+  one comment. A weekly Action ranks open reports and checks whether a problem
+  returned after its fix. Approval is a comment with the hash of the exact issue
+  text, so a changed issue needs a new approval. See `CONTRIBUTING.md`.
+
 ### Changed
 - **`adversarial-review`** — replaced separate mode/rigor choices with one
   optional `low | auto | max` intensity control, defaulting to `auto`. Reviews

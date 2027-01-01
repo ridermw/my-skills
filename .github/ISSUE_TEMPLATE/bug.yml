@@ -1,0 +1,93 @@
+name: Bug
+description: "A skill or a script in this repository gives a wrong result"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This page is public, and the edit history keeps deleted text.**
+        Do not include private code, names of people or private repositories, logs with private data, passwords, tokens or keys.
+        Make a small example instead. Do not report a security vulnerability here. Read CONTRIBUTING.md first.
+  - type: dropdown
+    attributes:
+      label: Report format
+      description: "Do not change this value."
+      options:
+        - my-skills-report/v1 bug
+      default: 0
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Skill
+      description: "Select \"repository\" for the README, tests or workflows."
+      options:
+        - ado-pr-build-monitor
+        - adversarial-review
+        - game-lab
+        - plan-exit-review
+        - plan-mega-review
+        - project-room
+        - project-room-browser
+        - skills-sync
+        - sync-repos
+        - repository
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Skill version or commit
+      description: "Give the commit of my-skills, or the Updated date in the skill."
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Severity
+      description: "Select the effect on your work."
+      options:
+        - Blocks the work
+        - Wrong result
+        - Small problem
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What happened
+      description: "What did the skill do?"
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What you expected
+      description: "What result is correct?"
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+      description: "Give the smallest steps that show the problem."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Evidence
+      description: "Give a short public extract, such as an error message. Close each code fence. Write \"none\" if you have no evidence."
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Environment
+      description: "Give the operating system, the agent and the tool versions."
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Related report
+      description: "Give one issue number from this repository, such as #12."
+    validations:
+      required: false
+  - type: checkboxes
+    attributes:
+      label: Safety check
+      options:
+        - label: I removed private code, names, logs and secrets.
+          required: true

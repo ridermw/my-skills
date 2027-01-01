@@ -1,0 +1,11 @@
+{
+  "maintainers": [],
+  "maxReportsPerAuthorPerDay": 5,
+  "maxReportsPerHour": 20,
+  "staleDays": 30,
+  "outcomeDays": 14,
+  "paidOptions": {
+    "aiSummary": false,
+    "codingAgent": false
+  }
+}
