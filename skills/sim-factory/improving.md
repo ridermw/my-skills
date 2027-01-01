@@ -34,7 +34,9 @@ each code and test file** that the change needs. Then follow the normal path: ap
    ````
 
 If no scenario shows the problem, a person must add one to [`benchmark/scenarios.json`](benchmark/scenarios.json)
-first, in a separate pull request.
+first, in a separate pull request. Give the new scenario `"open": true`, which means a known fault without a
+repair. `benchmark` and the tests accept a failure only for an open scenario. After the repair, `benchmark` shows
+the scenario in `repaired`. A person then removes the mark, so that the fault cannot return.
 
 ## 3. Measure
 
@@ -111,7 +113,7 @@ Feedback is off by default, and the tool never sends it automatically. To permit
 
 1. Write a draft. The tool removes code, links, paths, IDs and the names in your config. It adds only counts
    from the local history. Write your text before any code block, because the tool removes everything after the
-   first fence mark. It also removes quoted lines:
+   first fence mark. It also removes quoted lines. Each text can have at most 4000 characters:
 
    ```bash
    factory feedback --severity 'Wrong result' --what 'Select skipped an approved issue' \

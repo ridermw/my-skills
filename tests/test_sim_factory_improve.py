@@ -157,9 +157,22 @@ class LearnTests(ReceiptFixture):
 class BenchmarkTests(unittest.TestCase):
     def test_current_tool_passes_every_scenario(self):
         result = benchmark.run(SKILL / "scripts", seed=7)
-        self.assertEqual([k for k, ok in result["visible"]["results"].items() if not ok], [])
+        self.assertEqual(result["visible"]["unexpectedFailures"], [])
         self.assertEqual(result["heldOut"]["passed"], result["heldOut"]["total"])
         self.assertGreaterEqual(result["heldOut"]["total"], 5)
+
+    def test_open_scenario_can_fail_so_that_a_person_can_add_a_fault_before_its_repair(self):
+        """Without this, the pull request that adds the fault could not pass CI, and no change could repair it."""
+        for results, still_open, unexpected, repaired in (
+            ({"old": True, "new": False}, ["new"], [], []),
+            ({"old": False, "new": False}, ["new"], ["old"], []),
+            ({"old": True, "new": True}, [], [], ["new"]),
+        ):
+            found = benchmark.summarize(results, {"h": True}, 7, {"new"})
+            self.assertEqual((found["visible"]["open"], found["visible"]["unexpectedFailures"],
+                              found["visible"]["repaired"]), (still_open, unexpected, repaired))
+            self.assertEqual(benchmark.is_good(found), not unexpected)
+        self.assertFalse(benchmark.is_good(benchmark.summarize({"old": True}, {"h": False}, 7, {"h"})))
 
     def test_held_out_scenarios_are_reported_only_as_counts(self):
         names = [s["id"] for s in benchmark.load("held-out.json")]
@@ -545,6 +558,14 @@ class FeedbackTests(GitFixture):
             result = self.draft(what=f"It failed for {text} today")["text"]
             self.assertNotIn("worker", result, repr(text))
             self.assertNotIn("31m", result)
+
+    def test_long_or_hostile_text_cannot_block_the_filter(self):
+        with self.assertRaisesRegex(queue.FactoryError, "4000"):
+            self.draft(what="a " * 2001)
+        for unit in ("a", "a-", "a.", "a@", "token", "token ", "- ", "<code ", "1. ", " ", "a/", "\\x1b["):
+            start = time.monotonic()
+            feedback.redact((unit * 4000)[:4000], ["worker-a"])
+            self.assertLess(time.monotonic() - start, 5, unit)
 
     def test_report_without_steps_is_refused_when_the_upstream_format_needs_them(self):
         for kind in ("bug", "feedback"):

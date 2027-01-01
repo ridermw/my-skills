@@ -21,10 +21,12 @@ SEVERITIES = ("Blocks the work", "Wrong result", "Small problem")
 EMPTY = "_No response_"
 BOX = "- [ ] I removed private code, names, logs and secrets."
 CODE = "[code removed]"
+MAX_FIELD = 4000
 # Terminal sequences: colors and cursor moves, then titles and links, then short forms.
 ESCAPE_RE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|(?:\x1b\]|\x9d).*?(?:\x07|\x1b\\|\x9c|$)"
                        r"|\x1b[ -/]*[0-~]", re.M)
 ENDING = r"(?:[A-Za-z][A-Za-z0-9]{0,7})"
+# Each pattern starts only at the start of a word or line. Other starts make the time grow too fast.
 # The order is important: a later pattern must not see part of an earlier match.
 REMOVE_FIRST = (
     (re.compile(r"(?:\x60{3}|~{3}).*", re.S), CODE),  # A fence can contain other fence marks, so remove all after it.
@@ -38,18 +40,18 @@ REMOVE_FIRST = (
     (re.compile(r"(?m)^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?<=    )\S.*$"), CODE),
     (re.compile(r"(?m)^(?:[ ]*(?:[-*+]|\d+[.)]))*[ ]*\t.*\S.*$"), CODE),
     # If the end of a secret is not certain, remove the rest of the paragraph or of the text.
-    (re.compile(r"[\"']?[\w-]*(?:password|passwd|pwd|secret|token|credential|authorization|"
+    (re.compile(r"[\"']?(?<![\w-])[\w-]*(?:password|passwd|pwd|secret|token|credential|authorization|"
                 r"(?:api|access|account|private)[ _-]?key|connection[ _-]?string)[\w-]*[\"']?\s*[:=]\s*"
                 r"(?:\"{3}.*?(?:\"{3}|\Z)|'{3}.*?(?:'{3}|\Z)|\"(?:\\.|[^\"\\])*(?:\"|\Z)|'(?:\\.|[^'\\])*(?:'|\Z))?"
                 r".*?(?=\n[ \t]*\n|\Z)", re.I | re.S), "[secret removed]"),
 )
 REMOVE = (
-    (re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.I), "[link removed]"),
-    (re.compile(r"\S+@\S+\.\S+"), "[address removed]"),
+    (re.compile(r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://\S+", re.I), "[link removed]"),
+    (re.compile(r"(?<!\S)[^\s@]+@\S+"), "[address removed]"),
     (re.compile(r"\b(?:(?:gh[a-z]_|github_pat_|sk-|xox[a-z]-|AKIA|AIza|eyJ)[\w.-]+|ASIA[A-Z0-9]{8,}|sig=\S+)"),
      "[secret removed]"),
-    (re.compile(r"\S*[/\\]\S*"), "[path removed]"),
-    (re.compile(r"(?<![\w.])\.[A-Za-z][\w.-]*|\b[\w-]+(?:\.[\w-]+)*\." + ENDING + r"\b"), "[file removed]"),
+    (re.compile(r"(?<!\S)[^\s/\\]*[/\\]\S*"), "[path removed]"),
+    (re.compile(r"(?<![\w.])\.[A-Za-z][\w.-]*|(?<![\w-])[\w-]+(?:\.[\w-]+)*\." + ENDING + r"\b"), "[file removed]"),
     (re.compile(r"(?<![\w@])@[\w-]+"), "[name removed]"),
     (re.compile(r"#\d+\b"), "[issue removed]"),
     (re.compile(r"\b[0-9a-f]{7,}\b", re.I), "[id removed]"),
@@ -111,6 +113,11 @@ def draft(repo: Path, config: dict[str, Any], *, kind: str, severity: str, what:
     """Write the report to a local file and return its exact text and digest."""
     if kind not in KINDS or severity not in SEVERITIES:
         raise FactoryError(f"Use a kind from {KINDS} and a severity from {SEVERITIES}")
+    fields = {"what": what, "expected": expected, "steps": steps}
+    long = [name for name, value in fields.items() if len(value) > MAX_FIELD]
+    if long:
+        raise FactoryError(f"{', '.join(long)}: use {MAX_FIELD} characters or fewer. Describe the problem in your own "
+                           "words, and do not paste logs")
     needed = {"what": what, "expected": expected, **({} if kind == "improvement" else {"steps": steps})}
     empty = [name for name, value in needed.items() if not redact(value, [])]
     if empty:

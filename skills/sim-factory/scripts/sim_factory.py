@@ -240,7 +240,7 @@ def cmd_benchmark(ctx: Context) -> int:
         return EXIT_OK if result["verdict"] == "improved" else EXIT_REFUSED
     result = benchmark.run(tool, seed)
     show(result)
-    return EXIT_OK if all(result[g]["passed"] == result[g]["total"] for g in ("visible", "heldOut")) else EXIT_REFUSED
+    return EXIT_OK if benchmark.is_good(result) else EXIT_REFUSED
 
 
 def cmd_improve(ctx: Context) -> int:

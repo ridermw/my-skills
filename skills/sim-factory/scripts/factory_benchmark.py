@@ -273,15 +273,28 @@ def results(tool: Path, seed: int) -> tuple[dict[str, bool], dict[str, bool]]:
     return groups
 
 
-def summarize(visible: dict[str, bool], hidden: dict[str, bool], seed: int) -> dict[str, Any]:
+def open_scenarios() -> set[str]:
+    """List visible scenarios for known faults that no change has repaired yet."""
+    return {scenario["id"] for scenario in load("scenarios.json") if scenario.get("open") is True}
+
+
+def summarize(visible: dict[str, bool], hidden: dict[str, bool], seed: int, known: Any = ()) -> dict[str, Any]:
     """Name the visible scenarios. Give only counts for the held-out scenarios."""
+    failed = [name for name, ok in visible.items() if not ok]
     return {"seed": seed,
-            "visible": {"passed": sum(visible.values()), "total": len(visible), "results": visible},
+            "visible": {"passed": sum(visible.values()), "total": len(visible), "results": visible,
+                        "open": [name for name in failed if name in known],
+                        "unexpectedFailures": [name for name in failed if name not in known],
+                        "repaired": [name for name, ok in visible.items() if ok and name in known]},
             "heldOut": {"passed": sum(hidden.values()), "total": len(hidden)}}
 
 
+def is_good(result: dict[str, Any]) -> bool:
+    return not result["visible"]["unexpectedFailures"] and result["heldOut"]["passed"] == result["heldOut"]["total"]
+
+
 def run(tool: Path, seed: int) -> dict[str, Any]:
-    return summarize(*results(Path(tool), seed), seed)
+    return summarize(*results(Path(tool), seed), seed, open_scenarios())
 
 
 def compare(before: tuple[dict[str, bool], dict[str, bool]], after: tuple[dict[str, bool], dict[str, bool]],
@@ -303,5 +316,5 @@ def compare(before: tuple[dict[str, bool], dict[str, bool]], after: tuple[dict[s
 
 def compare_tools(baseline: Path, candidate: Path, target: str, seed: int) -> dict[str, Any]:
     before, after = results(Path(baseline), seed), results(Path(candidate), seed)
-    return {**compare(before, after, target), "seed": seed, "before": summarize(*before, seed),
-            "after": summarize(*after, seed)}
+    return {**compare(before, after, target), "seed": seed, "before": summarize(*before, seed, open_scenarios()),
+            "after": summarize(*after, seed, open_scenarios())}
