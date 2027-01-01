@@ -88,6 +88,11 @@ class CommandTests(unittest.TestCase):
                 self.assertNotIn("Traceback", result.stderr)
         self.assertEqual(self.hub.writes, [])
 
+    def test_edits_of_a_closed_approved_issue_use_no_requests(self):
+        number = self.hub.issue(EXAMPLE, state="closed", labels=["status:approved"])
+        result = self.run_command("triage", event={"action": "edited", "issue": self.hub.issues[number]})
+        self.assertEqual((result.returncode, self.hub.remaining), (0, 1000))
+
     def test_a_failed_request_fails_the_run_without_printing_the_response(self):
         number = self.hub.issue(EXAMPLE)
         self.hub.failing.add(number)

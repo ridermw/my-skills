@@ -24,8 +24,8 @@ def known_tests() -> set[str]:
     return {path.relative_to(ROOT).as_posix() for path in ROOT.glob("tests/**/*") if path.is_file()}
 
 
-def event_issue() -> tuple[int, bool]:
-    """Return the issue number and whether the run can change an approval.
+def event_issue() -> tuple[int, bool] | None:
+    """Return the issue number and whether the run can change an approval. Return None for a closed issue.
 
     The workflow admits comments only from collaborators. Visitors cannot set labels.
     """
@@ -34,6 +34,8 @@ def event_issue() -> tuple[int, bool]:
     number = issue.get("number") if isinstance(issue, dict) else None
     if type(number) is not int or number < 1:
         raise loop.LoopError("the event has no issue number")
+    if issue.get("state") == "closed":
+        return None
     return number, "comment" in event or loop.APPROVED in {label["name"] for label in issue.get("labels", [])}
 
 
@@ -61,8 +63,9 @@ def main(args: list[str]) -> int:
                          pause=1 if args == ["weekly"] else 0)
         api = Api(os.environ["GITHUB_REPOSITORY"], send)
         if args == ["triage"]:
-            number, urgent = event_issue()
-            loop.triage(api, config, known_skills(), number, urgent=urgent)
+            issue = event_issue()
+            if issue:
+                loop.triage(api, config, known_skills(), issue[0], urgent=issue[1])
             return 0
         failed = review.weekly(api, config, known_skills(), known_tests(), datetime.now(timezone.utc))
         if failed:

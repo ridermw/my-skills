@@ -136,6 +136,11 @@ class TrackingIssueTests(ReviewCase):
         self.review()
         self.assertEqual([row[1] for row in self.rows("Top candidates")], [f"#{number}"])
 
+    def test_a_blocked_report_that_failed_its_check_is_not_a_candidate(self):
+        self.hub.failing.add(self.hub.issue(EXAMPLE, labels=["status:blocked"]))
+        self.review()
+        self.assertEqual(self.rows("Top candidates"), [])
+
     def test_an_issue_that_changed_now_is_left_to_its_triage_run(self):
         number = self.hub.issue(EXAMPLE, created="2026-12-19T23:55:00Z")
         self.review()

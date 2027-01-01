@@ -61,7 +61,7 @@ def candidates(state: loop.State, status: dict[int, str], config: dict[str, Any]
                      and (i.state == "open" or i.reason == "duplicate")), key=lambda i: i.number)
     # Compare each report directly with approved work. A link in another report must not hide it.
     decided = [i for i in usable if status.get(i.number) in (loop.APPROVED, loop.BLOCKED)]
-    unchecked = [i for i in usable if i.number not in status and loop.APPROVED in i.labels]
+    unchecked = [i for i in usable if i.number not in status and i.labels & {loop.APPROVED, loop.BLOCKED}]
     usable = [i for i in usable if i not in decided and i not in unchecked and not any(loop.same_problem(i, d) for d in decided)]
     ranked = []
     for group in groups(usable):
