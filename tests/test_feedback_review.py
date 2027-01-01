@@ -179,17 +179,20 @@ class TrackingIssueTests(ReviewCase):
         self.assertIn("could not check", row[3])
 
     def test_text_that_changes_during_the_check_is_not_ready_to_close(self):
-        number = self.hub.issue(EXAMPLE, labels=["status:verifying"])
-        self.hub.pull(f"Report: #{number}\nRegression-test: tests/test_sync.py", "2026-12-02T00:00:00Z")
-        self.approve(number, "2026-12-03T00:00:00Z")
+        for approved in ("2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z"):
+            with self.subTest(approved=approved):
+                self.hub = FakeGitHub()
+                number = self.hub.issue(EXAMPLE, labels=["status:verifying"])
+                self.hub.pull(f"Report: #{number}\nRegression-test: tests/test_sync.py", "2026-12-02T00:00:00Z")
+                self.approve(number, approved)
 
-        def edit(method, path):
-            if path.endswith(f"/{number}/comments?per_page=100&page=1"):
-                self.hub.issues[number]["body"] = EXAMPLE + "changed"
+                def edit(method, path):
+                    if path.endswith(f"/{number}/comments?per_page=100&page=1"):
+                        self.hub.issues[number]["body"] = EXAMPLE + "changed"
 
-        self.hub.before = edit
-        self.assertEqual(self.review(), 1)
-        self.assertIn("could not check", self.rows("Outcome of merged fixes")[0][3])
+                self.hub.before = edit
+                self.assertEqual(self.review(), 1)
+                self.assertIn("could not check", self.rows("Outcome of merged fixes")[0][3])
 
     def test_an_owner_report_that_lost_its_format_loses_its_approval(self):
         number = self.hub.issue(EXAMPLE, OWNER)

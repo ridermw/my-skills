@@ -235,17 +235,20 @@ class HostileTextTests(TriageCase):
 
 class ApprovalTests(TriageCase):
     def test_text_that_changes_during_the_run_is_not_approved(self):
-        number = self.hub.issue(EXAMPLE)
-        self.approve(number)
+        for labels in ([], ["status:approved"]):
+            with self.subTest(labels=labels):
+                self.hub = FakeGitHub()
+                number = self.hub.issue(EXAMPLE, labels=labels)
+                self.approve(number)
 
-        def edit(method, path):
-            if path.endswith("/comments?per_page=100&page=1"):
-                self.hub.issues[number]["body"] = EXAMPLE + "changed"
+                def edit(method, path):
+                    if path.endswith("/comments?per_page=100&page=1"):
+                        self.hub.issues[number]["body"] = EXAMPLE + "changed"
 
-        self.hub.before = edit
-        with self.assertRaises(loop.LoopError):
-            self.triage(number)
-        self.assertNotIn("status:approved", self.hub.names(number))
+                self.hub.before = edit
+                with self.assertRaises(loop.LoopError):
+                    self.triage(number)
+                self.assertNotIn("status:approved", self.hub.names(number))
 
     def test_a_fix_that_is_too_old_to_read_stays_verifying(self):
         number = self.hub.issue(EXAMPLE, labels=["status:verifying"])

@@ -301,11 +301,13 @@ def reconcile(api: Api, config: dict[str, Any], skills: set[str], state: State, 
         wanted.add(DUPLICATE)
     if found.secrets:
         wanted.add(SECRET)
-    if APPROVED in wanted - item.labels:
+    if found.status in (APPROVED, VERIFYING):
         # The text can change while this run reads the comments.
         fresh = api.get(f"issues/{number}")
         if not fresh or report.revision(number, fresh["title"], fresh.get("body")) != report.revision(
                 number, item.title, item.body):
+            if APPROVED in item.labels:
+                api.remove_label(number, APPROVED)
             raise LoopError(f"#{number} changed during the run; its next triage run will read the new text")
     set_labels(api, item, wanted, {PROPOSED, APPROVED, VERIFYING, NEEDS_INFO, DUPLICATE, SECRET} | skill_labels, state)
     text = status_comment(item, found)
