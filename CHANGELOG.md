@@ -13,6 +13,15 @@ All notable changes to the skills in this repo.
   replaced worker cannot write. `receipt` runs the configured commands on the
   commit merged with its base. `review` reports ready or lists the blockers.
   A person merges. Two example projects run the full path offline.
+- **`sim-factory` improvement loop** — `learn` proposes a few ideas from repeated
+  failures, with evidence and a hypothesis. `benchmark` runs fixed scenarios, which
+  include the past faults, and a held-out group with new values for each run.
+  `improve` measures one change with the scoring of the base version, keeps
+  rejected ideas, and stops after three rounds or two rounds without an
+  improvement. It reports `needs_person` for a change to any file,
+  except documents, examples and other skills, that the approved issue does not
+  name exactly. `feedback` drafts a report without private
+  details and sends it only after a person confirms the exact text.
 
 ### Changed
 - **`adversarial-review`** — replaced separate mode/rigor choices with one

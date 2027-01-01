@@ -154,6 +154,14 @@ record their work and release it.
 - Full logs stay on the computer that ran the checks. The receipt keeps a hash and the size.
 - In a public repository, claims, receipts and review reports are public.
 
+## Improve the tool
+
+`learn` finds repeated problems in your runs and proposes a few ideas. `benchmark` and `improve` measure a change
+to this tool, and `feedback` drafts a report for the upstream project. The loop cannot approve, merge or change
+its own limits. Read [improving.md](improving.md) before you use these commands.
+
+**Never send feedback for the user.** Show the complete draft and wait for a confirmation.
+
 ## Later stages
 
 These stages do not exist. Do not simulate them or report that they ran.

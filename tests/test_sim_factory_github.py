@@ -215,8 +215,9 @@ class ReadOnlyTests(unittest.TestCase):
 
     def test_no_command_merges_deploys_or_changes_settings(self):
         commands = next(a for a in sim_factory.build_parser()._actions if a.dest == "cmd").choices
-        self.assertEqual(sorted(commands), ["checkpoint", "claim", "doctor", "init", "receipt", "record-review",
-                                            "release", "review", "select", "status"])
+        self.assertEqual(sorted(commands), [
+            "benchmark", "checkpoint", "claim", "doctor", "feedback", "improve", "init", "learn", "receipt",
+            "record-review", "reject-idea", "release", "review", "select", "status"])
         source = "\n".join(p.read_text() for p in SCRIPTS.glob("*.py"))
         self.assertNotRegex(source, r"mutation\s*[({]|\"(POST|PUT|PATCH|DELETE)\"|\"pr\", \"merge\"")
         self.assertEqual(re.findall(r"\[\"push\"", source), ['["push"'])

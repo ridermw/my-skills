@@ -28,6 +28,7 @@ you. `--config FILE` uses only that file. In these two cases, no command can wri
 | `undeclaredPaths` | `whole-repo` | `refuse` rejects an issue that does not declare paths |
 | `linkKeyword` | none | For example `Report`. A line `Report: #12` in a pull request then links issue 12 without closing it |
 | `reviewSource` | `recorded` | `recorded` uses `record-review`. `github` needs an approval from a different account |
+| `feedback` | off | Upstream reports. See [improving.md](improving.md#send-feedback-to-the-upstream-project) |
 | `requiredKinds` | `[]` | Check kinds that the config must contain, for example `["test", "build"]` |
 | `checks` | `[]` | The evaluator. See below |
 
