@@ -21,14 +21,19 @@ SEVERITIES = ("Blocks the work", "Wrong result", "Small problem")
 EMPTY = "_No response_"
 BOX = "- [ ] I removed private code, names, logs and secrets."
 CODE = "[code removed]"
+# Terminal sequences: colors and cursor moves, then titles and links, then short forms.
+ESCAPE_RE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|(?:\x1b\]|\x9d).*?(?:\x07|\x1b\\|\x9c|$)"
+                       r"|\x1b[ -/]*[0-~]", re.M)
 ENDING = r"(?:[A-Za-z][A-Za-z0-9]{0,7})"
 # The order is important: a later pattern must not see part of an earlier match.
 REMOVE_FIRST = (
     (re.compile(r"(\x60{3,}|~{3,}).*?(\1|\Z)", re.S), CODE),
-    (re.compile(r"\x60[^\x60\n]*\x60"), CODE),
+    (re.compile(r"(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\1(?!\x60)", re.S), CODE),
+    (re.compile(r"\x60.*?(?=\n[ \t]*\n|\Z)", re.S), CODE),  # The end is not certain.
+    (re.compile(r"<(code|pre|samp|kbd)\b.*?(</\1\s*>|\Z)", re.S | re.I), CODE),
     (re.compile(r"<!--.*?(-->|\Z)", re.S), ""),
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY.*?(?:-----END[^\n]*|\Z)", re.S), "[secret removed]"),
-    (re.compile(r"(?m)^(?: {4}|\t).*\S.*$"), CODE),
+    (re.compile(r"(?m)^(?: {4}| {0,3}\t).*\S.*$"), CODE),
     # If the end of a secret is not certain, remove the rest of the paragraph or of the text.
     (re.compile(r"[\"']?[\w-]*(?:password|passwd|pwd|secret|token|credential|authorization|"
                 r"(?:api|access|account|private)[ _-]?key|connection[ _-]?string)[\w-]*[\"']?\s*[:=]\s*"
@@ -50,6 +55,7 @@ REMOVE = (
 
 def _plain(text: str) -> str:
     """Use one form for each character, and remove invisible ones. They can hide a private name from the filters."""
+    text = ESCAPE_RE.sub("", text)
     text = unicodedata.normalize("NFKC", text.replace("\r\n", "\n"))
     return "".join(c if c in "\n\t" or c.isprintable() else " " if c.isspace() else "" for c in text)
 
@@ -63,7 +69,7 @@ def redact(text: str, private: list[str]) -> str:
         text = pattern.sub(replacement, text)
     for words in sorted({tuple(_plain(v).split()) for v in private if v} - {()}, key=lambda w: -len("".join(w))):
         value = r"\s+".join(re.escape(word) for word in words)
-        text = re.sub(rf"(?<!\w){value}(?!\w)", "[name removed]", text, flags=re.I)
+        text = re.sub(rf"(?<![^\W_]){value}(?![^\W_])", "[name removed]", text, flags=re.I)
     # A heading or a check box in the text could change the meaning of the report.
     return re.sub(r"(?m)^[ \t]*(#+[ \t]*|[-*][ \t]*\[.\][ \t]*)", "", text).strip()
 

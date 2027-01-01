@@ -17,6 +17,7 @@ import factory_claims as claims
 import factory_learn as learn
 import factory_receipt as receipts
 from factory_claims import Change, ClaimStore, Ledger, Refused
+from factory_git import git_exact
 from factory_queue import FactoryError, format_time, parse_time
 
 TOOL = "skills/sim-factory"
@@ -28,24 +29,31 @@ MAX_MINUTES = 60
 def is_limit(path: str, tool: str = TOOL) -> bool:
     """Tell if a file can change the approval rules, scoring, permissions or the no-merge rule.
 
-    Any Python module can change all others in its process, so each code, benchmark and test file is a limit.
-    A new file can also replace a standard module. Only documents, the examples and other skills are not limits.
+    Python can load a file from many places, and a new file can replace a standard module. Therefore each file is
+    a limit, except documents, the examples and files of other skills.
     """
-    name = path.casefold()
+    name, root = path.casefold(), tool.casefold()
     if name.startswith((".github/", ".sim-factory/", "tests/")):
         return True
-    if any(f"{root}/".startswith(f"{name}/") for root in (".github", ".sim-factory", "tests", tool.casefold())):
-        return True  # A symbolic link with this name replaces the complete folder.
-    if not name.startswith(tool.casefold() + "/"):
-        return name.endswith(".py") and not name.startswith(tool.casefold().rpartition("/")[0] + "/")
-    local = name[len(tool) + 1:]
-    return not (local.startswith("examples/") or (local.endswith(".md") and local != "improving.md"))
+    if name.startswith(root + "/"):
+        local = name[len(root) + 1:]
+        return not (local.startswith("examples/") or (local.endswith(".md") and local != "improving.md"))
+    parent = root.rpartition("/")[0] + "/"
+    other_skill = name.startswith(parent) and "/" in name[len(parent):]
+    return not (other_skill or name.endswith(".md"))
+
+
+def _links(repo: Path, commit: str) -> set[str]:
+    """List symbolic links and submodules. Their names do not show what they contain."""
+    entries = git_exact(repo, "ls-tree", "-r", "-z", commit).split("\0")
+    return {entry.partition("\t")[2] for entry in entries if entry.startswith(("120000 ", "160000 "))}
 
 
 def protected_changes(repo: Path, base: str, combined: str, approved: list[str], tool: str = TOOL) -> list[str]:
     """List limits that changed without the exact file name in the approved issue. A directory is not enough."""
+    links = _links(repo, combined)
     return [path for path in receipts.changed_files(repo, base, combined)
-            if is_limit(path, tool) and path not in approved]
+            if (path in links or is_limit(path, tool)) and path not in approved]
 
 
 def decide(rounds: list[dict[str, Any]]) -> str:

@@ -81,14 +81,18 @@ with `record-review`. Faults that need a false GitHub answer are in the unit tes
 
 ## Limits that need a person
 
-Any code file can change the approval rules, scoring, permissions or the no-merge rule. For this reason each code,
-benchmark and test file of the tool, this document, `.github/` and `.sim-factory/` are limits. All files in `tests/`
-and all Python files outside other skills are also limits, because Python can load them in the same process. New
-files are limits too.
+Python can load code from many places, and a new file can replace a standard module. Therefore **each file in the
+repository is a limit**, also a new one, except:
+
+- Markdown documents, but not this document and not files in `.github/`, `.sim-factory/` or `tests/`
+- the examples of this tool
+- files of other skills
+
+A symbolic link or a submodule is always a limit, because its name does not show its contents.
 
 `improve` accepts a change to a limit only if the approved issue names that exact file in `paths`. A directory
 name is not sufficient. The approver then knows which parts can change before the work starts. If the issue
-changes, the approval ends. Other documents and the examples are not limits.
+changes, the approval ends.
 
 A person who approves an issue that names `benchmark/` files, `factory_improve.py`, `factory_benchmark.py` or
 `factory_github.py` permits a change to the limits themselves. Approve such an issue only as separate work, and

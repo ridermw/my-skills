@@ -294,6 +294,16 @@ class ImproveTests(ReceiptFixture):
         result = self.round()
         self.assertEqual((result["round"]["verdict"], result["decision"]), ("needs_person", "stop_needs_person"))
 
+    def test_each_changed_link_is_a_limit(self):
+        """A link can have the name of a module or of a document, and lead to any other file."""
+        for name in ("skills/sim-factory/examples/notes.md", "docs/json"):
+            link = self.one / name
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to("../skills/other/pkg")
+        self.checkpoint(self.held, commit=self.commit(self.one, {}, "Links"))
+        self.assertEqual(self.round(apply=False)["plan"]["protected"],
+                         ["docs/json", "skills/sim-factory/examples/notes.md"])
+
     def test_text_outside_the_tool_code_needs_no_special_approval(self):
         self.change("New text.\n", self.one / "skills/sim-factory/SKILL.md")
         self.assertEqual(self.round(apply=False)["plan"]["protected"], [])
@@ -408,10 +418,11 @@ class LimitPolicyTests(unittest.TestCase):
                      "skills/sim-factory/benchmark", "Skills/Sim-Factory/Scripts/factory_queue.py",
                      # Python loads these files in the same process as the tests or the benchmark.
                      "tests/helpers/__init__.py", "tests/helpers", "tests/json.py", "tests/test_other.py",
-                     "json.py", "json/__init__.py"):
+                     "json.py", "json/__init__.py", "json", "json.pyc", "json.so", "setup.cfg", "skills/other",
+                     "skills/sim-factory/examples", ".github/copilot-instructions.md"):
             self.assertTrue(improve.is_limit(path), path)
         for path in ("skills/other/scripts/x.py", "README.md", "skills/sim-factory/SKILL.md",
-                     "skills/sim-factory/examples/dry_run.py", "docs/tests.md"):
+                     "skills/sim-factory/examples/dry_run.py", "docs/tests.md", "CHANGELOG.md"):
             self.assertFalse(improve.is_limit(path), path)
 
     def test_punctuation_does_not_make_a_new_hypothesis(self):
@@ -490,6 +501,23 @@ class FeedbackTests(GitFixture):
             self.assertNotIn(hidden, result, (name, text))
             self.assertIn("It failed for [name removed] today", result)
         self.assertIn("It failed", self.draft(what="It failed", private=["\u200b", " "])["text"])
+
+    def test_each_form_of_code_is_removed_and_no_backtick_stays(self):
+        tick = chr(96)
+        for code in (f"{tick * 2}HIDDEN {tick} 1{tick * 2}", f"{tick}first\nHIDDEN{tick}", f"{tick}no end HIDDEN",
+                     f"{tick * 2}wrong end HIDDEN{tick}", f"{tick * 3}\nx\n{tick * 4}\nHIDDEN\n{tick * 3}",
+                     "<code>HIDDEN</code>", "<PRE class='x'>\n\nHIDDEN", "\n\n \tHIDDEN = 1\n"):
+            result = self.draft(what=f"It failed. {code}")["text"]
+            self.assertNotIn("HIDDEN", result, code)
+            self.assertNotIn(tick, result, code)
+            self.assertIn("It failed.", result)
+
+    def test_terminal_colors_and_underscores_do_not_hide_a_name(self):
+        for text in ("\x1b[31mworker-a\x1b[0m", "\x1b[1;38;5;9mworker-a\x1b[m", "\x9b31mworker-a\x9b0m",
+                     "\x1b]8;;x\x07worker-a\x1b]8;;\x07", "log_worker-a_1"):
+            result = self.draft(what=f"It failed for {text} today")["text"]
+            self.assertNotIn("worker", result, repr(text))
+            self.assertNotIn("31m", result)
 
     def test_report_without_steps_is_refused_when_the_upstream_format_needs_them(self):
         for kind in ("bug", "feedback"):

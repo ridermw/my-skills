@@ -18,8 +18,9 @@ All notable changes to the skills in this repo.
   include the past faults, and a held-out group with new values for each run.
   `improve` measures one change with the scoring of the base version, keeps
   rejected ideas, and stops after three rounds or two rounds without an
-  improvement. It reports `needs_person` for a change to any code, benchmark or
-  test file that the approved issue does not name exactly. `feedback` drafts a report without private
+  improvement. It reports `needs_person` for a change to any file,
+  except documents, examples and other skills, that the approved issue does not
+  name exactly. `feedback` drafts a report without private
   details and sends it only after a person confirms the exact text.
 
 ### Changed
