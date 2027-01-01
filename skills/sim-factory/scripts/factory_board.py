@@ -70,8 +70,8 @@ def check_pull(pull: dict[str, Any], names: tuple[str, ...] = ()) -> None:
 
 
 def _claim_pulls(held: dict[str, Any], pulls: list[dict[str, Any]], base: str) -> list[dict[str, Any]]:
-    """A branch can have one pull request for each base. The first one is for the configured base, if it exists."""
-    found = [p for p in pulls if p["headBranch"] == held["branch"] and not p["crossRepo"]]
+    """A branch can have one open pull request for each base. The first is for the configured base, if it exists."""
+    found = [p for p in pulls if _is_open(p) and p["headBranch"] == held["branch"] and not p["crossRepo"]]
     return sorted(found, key=lambda p: p["baseBranch"] != base)
 
 
@@ -194,6 +194,8 @@ def _pull_state(pull: dict[str, Any], config: dict[str, Any]) -> tuple[list[Text
         waits.append(["the state is not known"])
     if pull["isDraft"]:
         waits.insert(0, ["draft"])
+    elif pull["isDraft"] is None:
+        waits.append(["the draft state is not known"])
     if pull["baseBranch"] != config["base"]:
         waits.append(["on top of ", Raw(pull["baseBranch"])])
     only_review = review and not faults and not waits

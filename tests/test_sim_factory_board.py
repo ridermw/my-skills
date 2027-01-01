@@ -150,6 +150,7 @@ class NeedsYouTests(unittest.TestCase):
             del value[name]
             found = self.needs(snapshot(pulls=[value]))
             self.assertEqual("merge" in found, name in ("reviewDecision", "title"), name)
+        self.assertEqual(self.needs(snapshot(pulls=[pull(8, isDraft=None)])), {})
 
     def test_pull_request_that_lacks_only_a_review_needs_a_person(self):
         found = self.needs(snapshot(pulls=[pull(8, reviewDecision="REVIEW_REQUIRED", mergeState="BLOCKED"),
@@ -655,6 +656,8 @@ class ClaimedWorkTests(ReviewFixture):
         held, good = self.ready()
         other = pull(good["number"] + 1, headBranch=held["branch"], headCommit=held["head"], baseBranch="release")
         result = self.board(other, good)
+        self.assertEqual(texts(result["needs"]["merge"]), {good["number"]: "All sim-factory checks passed"})
+        result = self.board({**other, "baseBranch": "main", "state": "CLOSED"}, good)
         self.assertEqual(texts(result["needs"]["merge"]), {good["number"]: "All sim-factory checks passed"})
 
     def test_problems_stay_with_the_pull_request_that_was_reviewed(self):
