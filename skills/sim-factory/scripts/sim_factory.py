@@ -63,6 +63,9 @@ class Context:
             self.reader.check_clock(skew)  # The base branch can have a smaller limit.
         elif args.cmd != "doctor":
             self.use_base_config()
+        if writes and not local and not self.config_commit:
+            raise FactoryError(f"A write to a network remote needs {CONFIG_NAME} on branch {self.config['base']}, so "
+                               "that all workers use one claim record. Commit and push it, and do not use --config")
 
     @property
     def store(self) -> claims.ClaimStore:

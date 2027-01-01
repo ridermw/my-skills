@@ -14,6 +14,7 @@ from unittest import mock
 
 from helpers.sim_factory_fixture import CONFIG, NOW, SCRIPTS, GitFixture, later
 
+import factory_git
 import factory_github as github
 import factory_queue as queue
 import sim_factory
@@ -286,6 +287,39 @@ class PreflightTests(GitFixture):
 
 class BaseRulesTests(GitFixture):
     """The checks before the work must use the rules on the base branch and not an old local copy."""
+
+    def run_network(self, *args):
+        """Use the local remote as if it were on a network. GitHub answers are synthetic."""
+        real, output, errors = github.GitHub, io.StringIO(), io.StringIO()
+        with mock.patch.object(github, "check_remote", return_value=None), \
+                mock.patch.object(factory_git, "is_local_remote", return_value=False), \
+                mock.patch.object(github, "GitHub", lambda config: real(config, FakeGh([raw_issue()]))), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = sim_factory.main(["--repo-dir", str(self.one), *args], clock=lambda: NOW)
+        return code, output.getvalue(), errors.getvalue()
+
+    def test_network_write_needs_the_config_on_the_base_branch(self):
+        """Another config can name another claim ref, and no later command could know that ref."""
+        folder = self.one / ".sim-factory"
+        folder.mkdir()
+        (folder / "config.json").write_text(json.dumps(CONFIG))
+        other = self.write_json("other.json", {**CONFIG, "claimRef": "refs/team/claims"})
+        claim = ("claim", "4", "--owner", "a")
+        self.assertEqual(self.run_network("select")[0], 0)
+        self.assertEqual(self.run_network(*claim)[0], 0)
+        code, _, errors = self.run_network(*claim, "--apply")
+        self.assertEqual(code, 1)
+        self.assertIn("main", errors)
+        self.git(self.one, "add", "-A")
+        self.git(self.one, "commit", "-q", "-m", "Config")
+        self.git(self.one, "push", "-q", "origin", "HEAD:refs/heads/main")
+        code, _, errors = self.run_network("--config", str(other), *claim, "--apply")
+        self.assertEqual(code, 1)
+        self.assertIn("--config", errors)
+        self.assertIsNone(self.remote_tip("refs/team/claims"))
+        self.assertIsNone(self.remote_tip("refs/sim-factory/claims"))
+        code, output, _ = self.run_network(*claim, "--apply")
+        self.assertEqual((code, json.loads(output)["applied"]), (0, True))
 
     def run_main(self, command, local, base, fake):
         folder = self.one / ".sim-factory"
