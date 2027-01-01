@@ -27,7 +27,7 @@ ESCAPE_RE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|(?:\x1b\]|\x9d).*?(?:\
 ENDING = r"(?:[A-Za-z][A-Za-z0-9]{0,7})"
 # The order is important: a later pattern must not see part of an earlier match.
 REMOVE_FIRST = (
-    (re.compile(r"(\x60{3,}|~{3,}).*?(\1|\Z)", re.S), CODE),
+    (re.compile(r"(?:\x60{3}|~{3}).*", re.S), CODE),  # A fence can contain other fence marks, so remove all after it.
     (re.compile(r"(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\1(?!\x60)", re.S), CODE),
     (re.compile(r"\x60.*?(?=\n[ \t]*\n|\Z)", re.S), CODE),  # The end is not certain.
     (re.compile(r"<(code|pre|samp|kbd)\b.*?(</\1\s*>|\Z)", re.S | re.I), CODE),

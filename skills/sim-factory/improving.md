@@ -110,7 +110,8 @@ Feedback is off by default, and the tool never sends it automatically. To permit
 ```
 
 1. Write a draft. The tool removes code, links, paths, IDs and the names in your config. It adds only counts
-   from the local history:
+   from the local history. Write your text before any code block, because the tool removes everything after the
+   first fence mark:
 
    ```bash
    factory feedback --severity 'Wrong result' --what 'Select skipped an approved issue' \

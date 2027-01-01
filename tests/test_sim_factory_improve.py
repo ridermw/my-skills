@@ -301,8 +301,24 @@ class ImproveTests(ReceiptFixture):
             link.parent.mkdir(parents=True, exist_ok=True)
             link.symlink_to("../skills/other/pkg")
         self.checkpoint(self.held, commit=self.commit(self.one, {}, "Links"))
-        self.assertEqual(self.round(apply=False)["plan"]["protected"],
-                         ["docs/json", "skills/sim-factory/examples/notes.md"])
+        names = ["docs/json", "skills/sim-factory/examples/notes.md"]
+        self.assertEqual(self.round(apply=False)["plan"]["protected"], names)
+
+    def test_link_on_the_base_that_is_deleted_or_replaced_is_a_limit(self):
+        names = ["docs/old.md", "skills/sim-factory/examples/notes.md"]
+        self.git(self.two, "fetch", "-q", "origin")
+        self.git(self.two, "checkout", "-q", "--detach", "origin/main")
+        for name in names:
+            (self.two / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.two / name).symlink_to("../x")
+        self.commit(self.two, {}, "Links")
+        self.git(self.two, "push", "-q", "origin", "HEAD:refs/heads/main")
+        self.git(self.one, "fetch", "-q", "origin")
+        self.git(self.one, "checkout", "-q", "--detach", "origin/main")
+        for name in names:
+            (self.one / name).unlink()
+        self.checkpoint(self.held, commit=self.commit(self.one, {names[1]: "A file\n"}, "No links"))
+        self.assertEqual(self.round(apply=False)["plan"]["protected"], names)
 
     def test_text_outside_the_tool_code_needs_no_special_approval(self):
         self.change("New text.\n", self.one / "skills/sim-factory/SKILL.md")
@@ -506,6 +522,7 @@ class FeedbackTests(GitFixture):
         tick = chr(96)
         for code in (f"{tick * 2}HIDDEN {tick} 1{tick * 2}", f"{tick}first\nHIDDEN{tick}", f"{tick}no end HIDDEN",
                      f"{tick * 2}wrong end HIDDEN{tick}", f"{tick * 3}\nx\n{tick * 4}\nHIDDEN\n{tick * 3}",
+                     "\n~~~\nprint('~~~')\nHIDDEN\n~~~\n", f"\n~~~\n{tick * 3}\n\nHIDDEN", "~~~ a\n~~~~\nHIDDEN",
                      "<code>HIDDEN</code>", "<PRE class='x'>\n\nHIDDEN", "\n\n \tHIDDEN = 1\n"):
             result = self.draft(what=f"It failed. {code}")["text"]
             self.assertNotIn("HIDDEN", result, code)

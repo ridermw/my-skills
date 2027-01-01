@@ -51,7 +51,7 @@ def _links(repo: Path, commit: str) -> set[str]:
 
 def protected_changes(repo: Path, base: str, combined: str, approved: list[str], tool: str = TOOL) -> list[str]:
     """List limits that changed without the exact file name in the approved issue. A directory is not enough."""
-    links = _links(repo, combined)
+    links = _links(repo, base) | _links(repo, combined)
     return [path for path in receipts.changed_files(repo, base, combined)
             if (path in links or is_limit(path, tool)) and path not in approved]
 
