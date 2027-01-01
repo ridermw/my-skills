@@ -158,6 +158,15 @@ def require_checks(config: dict[str, Any]) -> str:
     return ", ".join(names)
 
 
+def _log_facts(path: Path) -> dict[str, Any]:
+    """Read in parts, because a log can be larger than the memory."""
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for part in iter(lambda: source.read(1 << 20), b""):
+            digest.update(part)
+    return {"logSha256": digest.hexdigest(), "logBytes": path.stat().st_size}
+
+
 def run_checks(repo: Path, commit: str, config: dict[str, Any], evidence: Path,
                now: Callable[[], datetime]) -> list[dict[str, Any]]:
     require_checks(config)
@@ -179,11 +188,10 @@ def run_checks(repo: Path, commit: str, config: dict[str, Any], evidence: Path,
             seconds = round(time.monotonic() - clock, 3)
             changed = (git(cwd, "status", "--porcelain", "--untracked-files=no") != ""
                        or git(cwd, "rev-parse", "HEAD") != commit)
-            content = log.read_bytes()
             results.append({
                 "name": check["name"], "kind": check["kind"], "command": check["command"], "exitCode": code,
                 "changedFiles": changed, "startedAt": started, "seconds": seconds,
-                "logSha256": hashlib.sha256(content).hexdigest(), "logBytes": len(content),
+                **_log_facts(log),
             })
             if check["kind"] == "setup" and not check_passed(results[-1]):
                 break

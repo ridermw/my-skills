@@ -143,6 +143,12 @@ class DependencyTests(unittest.TestCase):
         result = decide(snapshot(foreign, issue(4, paths=["src/m1/a.ts"])), claims=[held])
         self.assertEqual((codes(result, 1), codes(result, 4)), (["claimed"], ["path_conflict"]))
 
+    def test_merge_in_another_repo_does_not_complete_a_local_issue(self):
+        for base, expected in (("other/repo:main", 4), ("main", None)):
+            item = issue(4, pullRequests=[{"number": 8, "state": "MERGED", "base": base, "head": "x",
+                                           "mergedAt": "2029-12-31T13:00:00Z"}])
+            self.assertEqual(chosen(decide(snapshot(item))), expected, base)
+
     def test_issue_with_two_versions_does_not_free_its_paths(self):
         snap = snapshot(merged(1), issue(1), issue(4, paths=["src/m1/a.ts"]))
         self.assertEqual(codes(decide(snap, claims=[claim(1)]), 4), ["path_conflict"])

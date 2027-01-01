@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -86,7 +87,23 @@ class Context:
         own = {name: self.config[name] for name in ("account", "remote")}  # These can differ for each worker.
         self.config, self.config_commit = {**found, **own}, base["commit"]
         self.reader = github.GitHub(self.config)
+        self.check_claim_ref(base["commit"])
         return f"{CONFIG_NAME} on {base['ref']}"
+
+    def check_claim_ref(self, base: str) -> None:
+        """Refuse a second claim record. A new claimRef is valid only after a person moved the old record."""
+        if git.git(self.repo, "rev-parse", "--is-shallow-repository") == "true":
+            raise FactoryError("This clone is shallow, so earlier values of claimRef are not visible. "
+                               "Run: git fetch --unshallow")
+        current, earlier = self.config["claimRef"], set()
+        for commit in git.git(self.repo, "log", "--full-history", "--format=%H", base, "--", CONFIG_NAME).split():
+            result = git.run_git(self.repo, "show", f"{commit}:{CONFIG_NAME}")
+            with contextlib.suppress(FactoryError, ValueError):  # No worker could use a config that is not valid.
+                earlier.add(check_config(json.loads(result.stdout))["claimRef"])
+        for ref in sorted(earlier - {current}):
+            if git.remote_tip(self.repo, self.config["remote"], ref):
+                raise FactoryError(f"claimRef changed to {current}, but {ref} still has claims. Move that record "
+                                   "before more work. See \"Change the claim ref\" in reference.md")
 
     def read_queue(self) -> dict[str, Any]:
         value = load_json(Path(self.queue)) if self.queue else self.reader.read_queue()

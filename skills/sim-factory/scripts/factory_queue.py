@@ -262,7 +262,7 @@ def _merged_after_approval(issue: dict[str, Any], config: dict[str, Any]) -> int
     else:
         approved = (issue.get("approval") or {}).get("at")
     for pull in issue["pullRequests"]:
-        if pull["state"] == "MERGED" and (not approved or not pull.get("mergedAt")
+        if pull["state"] == "MERGED" and is_local(pull) and (not approved or not pull.get("mergedAt")
                                           or parse_time(pull["mergedAt"]) >= parse_time(approved)):
             return pull["number"]
     return None

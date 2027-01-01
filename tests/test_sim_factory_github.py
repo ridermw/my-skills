@@ -229,6 +229,13 @@ class RemoteUrlTests(unittest.TestCase):
             self.assertEqual(github.parse_remote(url), ("github.example.com", "example/service"), url)
         self.assertIsNone(github.parse_remote("/tmp/remote.git"))
 
+    def test_web_port_is_part_of_the_host_and_ssh_port_is_not(self):
+        for url, host in (("https://git.example.com:8443/a/b.git", "git.example.com:8443"),
+                          ("https://git.example.com:443/a/b", "git.example.com"),
+                          ("http://git.example.com:80/a/b", "git.example.com"),
+                          ("ssh://git@git.example.com:8443/a/b", "git.example.com")):
+            self.assertEqual(github.parse_remote(url), (host, "a/b"), url)
+
 
 class PreflightTests(GitFixture):
     def check(self, fake=None, url=HTTPS, now=NOW):
@@ -239,6 +246,20 @@ class PreflightTests(GitFixture):
 
     def test_matching_host_repo_and_account_pass(self):
         self.assertEqual(self.check()["login"], "factory-bot")
+
+    def test_remote_on_another_web_port_is_another_service(self):
+        for host, port, valid in (("github.example.com:8443", ":8443", True), ("github.example.com:8443", ":9443", False),
+                                  ("github.example.com:8443", "", False), ("github.example.com", ":8443", False),
+                                  ("github.example.com:443", "", True)):
+            self.git(self.one, "remote", "set-url", "origin", f"https://github.example.com{port}/example/service.git")
+            config = queue.check_config({**CONFIG, "host": host})
+            if valid:
+                github.check_remote(self.one, config)
+            else:
+                with self.assertRaisesRegex(queue.FactoryError, "host", msg=(host, port)):
+                    github.check_remote(self.one, config)
+        self.git(self.one, "remote", "set-url", "origin", "git@github.example.com:example/service.git")
+        github.check_remote(self.one, queue.check_config({**CONFIG, "host": "github.example.com:8443"}))
 
     def test_wrong_host_repo_account_or_clock_has_a_clear_error(self):
         for options, words in (

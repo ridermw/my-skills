@@ -16,7 +16,8 @@ from factory_queue import FactoryError
 
 TIMEOUT = 90
 TOKEN_NAMES = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
-URL_RE = re.compile(r"(?:https?|ssh|git)://(?:[^@/]+@)?([^/:]+)(?::\d+)?/([^/]+/[^/]+?)(?:\.git)?/?")
+URL_RE = re.compile(r"(https?|ssh|git)://(?:[^@/]+@)?([^/:]+)(?::(\d+))?/([^/]+/[^/]+?)(?:\.git)?/?")
+WEB_PORTS = {"https": "443", "http": "80"}
 SCP_RE = re.compile(r"(?:[^@/:]+@)?([^/:]+):([^/]+/[^/]+?)(?:\.git)?/?")
 APPROVE_RE = re.compile(r"\s*sim-factory approve ([0-9a-f]{64})\s*")
 
@@ -46,7 +47,13 @@ PULL_QUERY = """query($owner:String!,$name:String!,$number:Int!,$after:String){r
 
 
 def parse_remote(url: str) -> tuple[str, str] | None:
-    match = URL_RE.fullmatch(url) or SCP_RE.fullmatch(url)
+    """Return the host and repository. A web port is part of the host. An SSH port is only the transport."""
+    match = URL_RE.fullmatch(url)
+    if match:
+        scheme, host, port, repo = match.groups()
+        other_service = scheme in WEB_PORTS and port and port != WEB_PORTS[scheme]
+        return (f"{host}:{port}" if other_service else host), repo
+    match = SCP_RE.fullmatch(url)
     return (match[1], match[2]) if match else None
 
 
@@ -56,8 +63,11 @@ def check_remote(repo: Path, config: dict[str, Any]) -> None:
     if is_local_remote(repo, name):
         raise FactoryError(f"remote {name} is a local path, so there is no GitHub queue. Use --queue FILE")
     for push in (False, True):
-        found = parse_remote(remote_url(repo, name, push=push))
-        host = config["host"].partition(":")[0]
+        url = remote_url(repo, name, push=push)
+        found = parse_remote(url)
+        host = re.sub(r":443$", "", config["host"])
+        if not url.startswith(("https://", "http://")):
+            host = host.partition(":")[0]
         if found is None:
             raise FactoryError(f"remote {name} is not a GitHub URL that this tool can read")
         if found[0].casefold() != host.casefold():

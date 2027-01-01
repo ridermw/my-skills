@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from pathlib import Path
 import unittest
@@ -60,6 +61,13 @@ class RecordTests(ReceiptFixture):
         result = self.receipt(self.work())
         self.assertNotIn(str(self.root), str(result["receipt"]))
         self.assertEqual((Path(result["evidence"]) / "tests.log").read_text(), "ran test\n")
+
+    def test_hash_and_size_of_a_log_are_correct(self):
+        self.config["checks"][0]["command"] = ["{python}", "-c", "print('x' * 3_000_000)"]
+        result = self.receipt(self.work())
+        content = (Path(result["evidence"]) / "tests.log").read_bytes()
+        check = result["receipt"]["checks"][0]
+        self.assertEqual((check["logSha256"], check["logBytes"]), (hashlib.sha256(content).hexdigest(), len(content)))
 
     def test_known_cost_is_recorded(self):
         saved = self.receipt(self.work(), cost={"amount": 2.5, "unit": "credits"})["receipt"]
@@ -200,6 +208,35 @@ class BaseConfigTests(ReceiptFixture):
         held = self.work()
         self.refused("base_moved", self.receipt, held, config_commit="0" * 40)
         self.receipt(held, config_commit=self.remote_tip("refs/heads/main"))
+
+    def test_new_claim_ref_waits_until_the_old_record_is_moved(self):
+        """Two records at the same time would permit two claims for the same paths."""
+        source, old, new = self.write_json("queue.json", self.snap), self.config["claimRef"], "refs/team/claims"
+        local = self.one / ".sim-factory/config.json"
+        local.parent.mkdir()
+        local.write_text(json.dumps(CONFIG))
+        self.move_base({".sim-factory/config.json": json.dumps(CONFIG)})
+        held = self.cli("claim", 4, "--owner", "a", "--queue", source, "--apply")["claim"]
+        self.move_base({".sim-factory/config.json": json.dumps({**CONFIG, "claimRef": new})})
+        for command in (("claim", 6, "--owner", "b", "--queue", source, "--apply"), ("status",),
+                        ("release", 4, "--owner", "a", "--token", held["token"], "--outcome", "abandon", "--apply")):
+            error = self.cli(*command, code=1)
+            self.assertIn(old, error)
+        self.assertIsNone(self.remote_tip(new))
+        tip = self.remote_tip(old)
+        self.git(self.one, "fetch", "-q", "origin", old)
+        move = ("push", "-q", "--atomic", f"--force-with-lease={new}:", "origin", f"{tip}:{new}", f":{old}")
+        self.git(self.one, *move[:3], f"--force-with-lease={old}:{'0' * 39}1", *move[3:], check=False)
+        self.assertEqual((self.remote_tip(old), self.remote_tip(new)), (tip, None))  # The old record changed.
+        self.git(self.one, *move[:3], f"--force-with-lease={old}:{tip}", *move[3:])
+        self.assertEqual(self.cli("status")["claims"]["4"]["token"], held["token"])
+        self.assertEqual(self.cli("claim", 6, "--owner", "b", "--queue", source, code=3)["refused"], "path_conflict")
+
+    def test_shallow_clone_cannot_prove_that_the_claim_ref_is_stable(self):
+        self.move_base({".sim-factory/config.json": json.dumps(CONFIG)})
+        shallow = self.root / "shallow"
+        self.git(self.root, "clone", "-q", "--depth", "1", f"file://{self.remote}", str(shallow))
+        self.assertIn("--unshallow", self.cli("status", cwd=shallow, code=1))
 
     def test_local_config_for_another_base_is_an_error(self):
         source = self.write_json("queue.json", self.snap)

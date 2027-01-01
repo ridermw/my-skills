@@ -53,7 +53,13 @@ Approval applies to one revision. A revision is a SHA-256 hash of the issue numb
   edited comment is not valid. Use this rule when other accounts or an automation add labels. `select`
   shows the exact text.
 
-To cancel an approval, remove the label, delete the comment or add a `stop` label. If an issue stays
+To cancel an approval:
+
+- With the `label` rule, remove the approval label. A deleted comment has no effect.
+- With the `comment` rule, delete each comment that approves the current revision. The approval label has no effect.
+- With both rules, a `stop` label also stops the issue.
+
+If an issue stays
 open after its pull request merges, it needs a newer approval before a worker can select it again.
 
 ## Checks
@@ -101,6 +107,20 @@ The store is one Git ref in the project repository. Each change is a commit that
   them. Two workers can both read "free" and both write.
 
 Clocks affect only the time of a take-over. They do not affect exclusivity.
+
+### Change the claim ref
+
+All workers must use one record. If `claimRef` changes on the base branch while the old ref exists, each command
+stops. Move the record in one atomic push. Claims, receipts and tokens stay valid:
+
+```bash
+git ls-remote origin OLD-REF          # Copy the commit ID as TIP.
+git fetch origin OLD-REF
+git push --atomic --force-with-lease=OLD-REF:TIP --force-with-lease=NEW-REF: origin TIP:NEW-REF :OLD-REF
+```
+
+If a worker changed the old ref in the meantime, the server rejects the push and nothing changes. Start again. The
+tool needs the history of the config file for this check, so it does not work in a shallow clone.
 
 ## Receipt validity
 
