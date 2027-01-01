@@ -12,6 +12,7 @@ import subprocess
 import sys
 from typing import Any, Callable
 
+import factory_benchmark as benchmark
 import factory_claims as claims
 import factory_learn as learn
 import factory_receipt as receipts
@@ -97,11 +98,11 @@ def _benchmark(base: Path, candidate: Path, target: str, seed: int) -> dict[str,
     if not (base / "benchmark" / "scenarios.json").is_file():
         raise FactoryError("The base version has no benchmark, so the change cannot be measured")
     try:
-        result = subprocess.run(
+        result = benchmark.supervise(
             [sys.executable, "-B", str(base / "scripts" / "sim_factory.py"), "benchmark",
              "--baseline-dir", str(base / "scripts"), "--tool-dir", str(candidate / "scripts"),
              "--target", target, "--seed", str(seed)],
-            text=True, capture_output=True, timeout=MAX_MINUTES * 30)
+            timeout=MAX_MINUTES * 30)
         return json.loads(result.stdout)
     except subprocess.TimeoutExpired as exc:
         raise FactoryError("The benchmark did not finish in time") from exc
@@ -161,8 +162,9 @@ def run_round(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], confi
 
     def finish(outcome: dict[str, Any]) -> dict[str, Any]:
         def change(ledger: Ledger, data: dict[str, Any]) -> Change:
+            snapshot = read_queue()  # This can be slow, so check the time after it.
             current = claims.authorize(data, number, owner, token, now())
-            claims.check_scope(read_queue(), config, current)
+            claims.check_scope(snapshot, config, current)
             result = {**entry, "verdict": outcome["verdict"], "reason": outcome["reason"],
                       "protected": outcome.get("protected", [])}
             if current["head"] != entry["commit"] or receipts.base_tip(store, config["base"])["commit"] != base:

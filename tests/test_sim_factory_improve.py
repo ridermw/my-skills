@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -94,7 +96,8 @@ class LearnTests(ReceiptFixture):
         self.assertEqual([p["id"] for p in found["proposals"]], ["path_conflict"])
         result = subprocess.run(
             [sys.executable, "-B", str(SKILL / "scripts/sim_factory.py"), "--config", str(config), "feedback",
-             "--severity", "Small problem", "--what", "worker-a waited in one", "--expected", "No wait"],
+             "--severity", "Small problem", "--what", "worker-a waited in one", "--expected", "No wait",
+             "--steps", "Claim two issues"],
             cwd=self.one, text=True, capture_output=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("[name removed] waited in [name removed]", result.stdout)
@@ -179,7 +182,6 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(result["verdict"], verdict, (before, after, hidden))
 
     def test_scenario_processes_do_not_receive_credentials_or_the_home_folder(self):
-        import os
         with mock.patch.dict(os.environ, {"GH_TOKEN": "synthetic", "SSH_AUTH_SOCK": "/x", "MY_API_KEY": "synthetic"}), \
                 tempfile.TemporaryDirectory() as folder:
             env = benchmark.environment(Path(folder))
@@ -190,6 +192,19 @@ class BenchmarkTests(unittest.TestCase):
         error = subprocess.TimeoutExpired(["tool", "hidden-owner"], 1)
         with mock.patch.object(benchmark.World, "command", side_effect=error):
             self.assertFalse(benchmark.play(SKILL / "scripts", benchmark.load("held-out.json")[0], benchmark.values(3)))
+
+    @unittest.skipUnless(hasattr(os, "killpg"), "needs POSIX processes")
+    def test_time_limit_also_stops_checks_in_their_own_session(self):
+        with tempfile.TemporaryDirectory() as folder:
+            mark = Path(folder) / "alive"
+            check = f"import time, pathlib; pathlib.Path({str(mark)!r}).write_text('1'); time.sleep(6); " \
+                    f"pathlib.Path({str(mark)!r}).write_text('2')"
+            parent = ("import subprocess, sys; "
+                      f"subprocess.Popen([sys.executable, '-c', {check!r}], start_new_session=True).wait()")
+            with self.assertRaises(subprocess.TimeoutExpired):
+                benchmark.supervise([sys.executable, "-c", parent], timeout=2)
+            time.sleep(6)
+            self.assertEqual(mark.read_text(), "1")
 
     def test_change_that_refuses_all_work_is_worse(self):
         """This change repairs "edited issue" scenarios only because it refuses everything."""
@@ -441,6 +456,20 @@ class FeedbackTests(GitFixture):
             self.assertNotIn(value, text)
         self.assertIn("Then it stopped.", text)
 
+    def test_invisible_characters_cannot_hide_a_private_name(self):
+        for text in ("wor\u200bker-a", "worker\u00ad-a", "fac\u2060tory-bot", "worker-a\u00a0here"):
+            self.assertNotRegex(self.draft(what=f"It failed for {text} today")["text"], r"worker|factory-bot", text)
+        self.assertNotIn("hidden", self.draft(what="It failed.\n\n\tdef hidden():\n\nEnd.")["text"])
+
+    def test_report_without_steps_is_refused_when_the_upstream_format_needs_them(self):
+        for kind in ("bug", "feedback"):
+            for steps in ("", "  ", "\u200b"):
+                with self.assertRaisesRegex(queue.FactoryError, "steps"):
+                    self.draft(kind=kind, steps=steps)
+        self.assertIn("### Steps to reproduce\n\n_No response_", self.draft(kind="improvement", steps="")["text"])
+        with self.assertRaisesRegex(queue.FactoryError, "what"):
+            self.draft(what="\u200b")
+
     def test_uncertain_end_of_a_secret_removes_more_and_not_less(self):
         for secret in ('{"password": "prefix \\"quoted\\" HIDDEN"}', 'password: """two\n\nword HIDDEN"""',
                        'password: "first line\nHIDDEN"', "DB_PASSWORD='a\n\nHIDDEN'", "client_secret = one HIDDEN",
@@ -497,6 +526,19 @@ class FeedbackTests(GitFixture):
         self.assertEqual(len(calls), 1)
         with self.assertRaisesRegex(queue.FactoryError, "before"):
             self.draft()
+
+    def test_draft_that_another_process_writes_again_cannot_be_sent_again(self):
+        sent, draft = [], self.draft()
+
+        def run(args, data):
+            sent.append(1)
+            Path(draft["file"]).write_text(draft["text"])  # A parallel draft command passed its check earlier.
+            return type("Result", (), {"returncode": 0, "stdout": "url", "stderr": ""})
+        feedback.send(self.one, self.config, draft["digest"], run=run)
+        Path(draft["file"]).write_text(draft["text"])
+        with self.assertRaises(queue.FactoryError):
+            feedback.send(self.one, self.config, draft["digest"], run=run)
+        self.assertEqual(len(sent), 1)
 
     def test_feedback_is_off_by_default(self):
         self.assertFalse(queue.check_config(CONFIG)["feedback"]["enabled"])

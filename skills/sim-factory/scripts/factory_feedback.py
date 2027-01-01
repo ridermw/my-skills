@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import re
 import secrets
+import unicodedata
 from typing import Any
 
 from factory_git import git
@@ -46,14 +47,15 @@ REMOVE = (
 
 def redact(text: str, private: list[str]) -> str:
     """Remove code, links, paths, IDs and the known private names. A person must still read the result."""
-    text = text.replace("\r\n", "\n")
+    # Do this first. An invisible character can hide a private name from the filters.
+    text = unicodedata.normalize("NFKC", text.replace("\r\n", "\n"))
+    text = "".join(c if c in "\n\t" or c.isprintable() else " " if c.isspace() else "" for c in text)
     for pattern, replacement in REMOVE_FIRST:
         text = pattern.sub(replacement, text)
     for pattern, replacement in REMOVE:
         text = pattern.sub(replacement, text)
     for value in sorted({v.strip() for v in private if v and v.strip()}, key=len, reverse=True):
         text = re.sub(rf"(?<!\w){re.escape(value)}(?!\w)", "[name removed]", text, flags=re.I)
-    text = "".join(c for c in text if c == "\n" or c.isprintable())
     # A heading or a check box in the text could change the meaning of the report.
     return re.sub(r"(?m)^[ \t]*(#+[ \t]*|[-*][ \t]*\[.\][ \t]*)", "", text).strip()
 
@@ -84,6 +86,10 @@ def draft(repo: Path, config: dict[str, Any], *, kind: str, severity: str, what:
     """Write the report to a local file and return its exact text and digest."""
     if kind not in KINDS or severity not in SEVERITIES:
         raise FactoryError(f"Use a kind from {KINDS} and a severity from {SEVERITIES}")
+    needed = {"what": what, "expected": expected, **({} if kind == "improvement" else {"steps": steps})}
+    empty = [name for name, value in needed.items() if not redact(value, [])]
+    if empty:
+        raise FactoryError(f"Give text for {', '.join(empty)}. The upstream format needs it for a {kind} report")
     names = [config["host"], config["repo"], *config["repo"].split("/"), config["account"], *config["approvers"],
              *(private or [])]
     counts = "\n".join(f"- {code}: {len(cases)} separate case{'s' if len(cases) > 1 else ''}"
@@ -100,10 +106,9 @@ def draft(repo: Path, config: dict[str, Any], *, kind: str, severity: str, what:
     text = "\n\n".join(f"### {name}\n\n{value or EMPTY}" for name, value in sections) + "\n"
     digest = hashlib.sha256(confirmed(text).encode()).hexdigest()
     path = local_folder(repo) / "feedback" / f"{digest}.md"
-    for state in (".sending", ".sent"):
-        if path.with_suffix(state).exists():
-            raise FactoryError(f"The tool sent or tried to send this exact text before. Look in the upstream project. "
-                               f"To try again, remove {path.with_suffix(state)}")
+    if path.with_suffix(".sending").exists():
+        raise FactoryError("The tool sent or tried to send this exact text before. Look in the upstream project. "
+                           f"To try again, remove {path.with_suffix('.sending')}")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(text.encode())
     return {"text": text, "digest": digest, "file": str(path)}
@@ -120,16 +125,17 @@ def send(repo: Path, config: dict[str, Any], digest: str, run: Any = run_gh) -> 
     text = confirmed(path.read_bytes().decode())
     if hashlib.sha256(text.encode()).hexdigest() != digest:
         raise FactoryError("The draft changed after it was made. Make a new draft and read it")
-    active = path.with_suffix(".sending")
     try:
-        path.rename(active)  # Only one process can do this, so the same draft cannot be sent twice.
-    except OSError as exc:
-        raise FactoryError("Another process sends this draft") from exc
+        # Only one process can create this file, and nothing removes it. The same text cannot be sent twice.
+        path.with_suffix(".sending").open("x").close()
+    except FileExistsError as exc:
+        raise FactoryError("The tool sent or tried to send this exact text before") from exc
     title = re.search(r"### What happened\n\n(.*)", text)[1][:80]
     result = run(["issue", "create", "--repo", f"{settings['host']}/{settings['repo']}",
                   "--title", f"sim-factory: {title}", "--body-file", "-"], text)
     if result.returncode:
         raise FactoryError(f"The result is not known. Look in {settings['repo']} before you make a new draft: "
                            f"{result.stderr.strip()[-500:]}")
-    active.rename(path.with_suffix(".sent"))
+    path.with_suffix(".sent").write_text(result.stdout, encoding="utf-8")
+    path.unlink(missing_ok=True)
     return result.stdout.strip()

@@ -7,11 +7,13 @@ only if it repairs its target scenario and makes no other scenario worse.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import json
 import os
 from pathlib import Path
 import random
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -66,6 +68,36 @@ def fill(item: Any, names: dict[str, Any]) -> Any:
         return names[item[1:]]
     pattern = "@(" + "|".join(sorted(names, key=len, reverse=True)) + r")(?![A-Za-z0-9])"
     return re.sub(pattern, lambda match: str(names[match[1]]), item)
+
+
+def _descendants(root: int) -> list[int]:
+    """List a process and everything below it, including processes that started their own session."""
+    try:
+        table = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], text=True, capture_output=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return [root]
+    children: dict[int, list[int]] = {}
+    for line in table.splitlines():
+        pid, parent = (int(part) for part in line.split())
+        children.setdefault(parent, []).append(pid)
+    found = [root]
+    for pid in found:
+        found += children.get(pid, [])
+    return found
+
+
+def supervise(command: list[str], *, timeout: float, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    """Run a command. At the time limit, stop it and every process that it started."""
+    process = subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        out, err = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        for pid in _descendants(process.pid):
+            with contextlib.suppress(OSError):
+                os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+        process.communicate()
+        raise
+    return subprocess.CompletedProcess(command, process.returncode, out, err)
 
 
 def environment(home: Path) -> dict[str, str]:
@@ -183,10 +215,10 @@ class World:
             return False
         if words[0] not in ("release", "record-review"):
             words += ["--queue", str(queue)]
-        result = subprocess.run(
+        result = supervise(
             [sys.executable, "-B", "-c", START, str(self.tool), str(step.get("hours", 0)),
              "--config", str(config), "--repo-dir", str(self.clone(step["as"])), *words],
-            env=self.env, text=True, capture_output=True, timeout=180)
+            env=self.env, timeout=180)
         try:
             answer = json.loads(result.stdout)
         except ValueError:

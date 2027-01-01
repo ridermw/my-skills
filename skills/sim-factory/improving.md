@@ -109,7 +109,7 @@ Feedback is off by default, and the tool never sends it automatically. To permit
 
    ```bash
    factory feedback --severity 'Wrong result' --what 'Select skipped an approved issue' \
-     --expected 'Select shows the issue'
+     --expected 'Select shows the issue' --steps 'Approve one issue, then run select'
    ```
 
 2. **Show the complete text to the user.** The tool can miss a private word, and the issue will be public.

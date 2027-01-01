@@ -412,7 +412,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("host", "repo", "base", "account"):
         sub.add_argument("--" + name, help="Found automatically if possible")
     sub = add("learn", cmd_learn, "Propose improvements from repeated failures")
-    sub.add_argument("--limit", type=int, default=3, choices=range(1, 6))
+    sub.add_argument("--limit", type=int, default=3, choices=range(1, 4))
     sub = add("benchmark", cmd_benchmark, "Run the fixed scenarios, or compare two versions of the tool", queue=False)
     sub.add_argument("--tool-dir", help="Scripts folder of the version to test (default: this version)")
     sub.add_argument("--baseline-dir", help="Scripts folder of the version before the change")
