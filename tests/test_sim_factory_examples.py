@@ -1,0 +1,50 @@
+"""Run the full path in two projects that share no labels, branch names, rules or commands."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+from helpers.sim_factory_fixture import ROOT
+
+EXAMPLES = ROOT / "skills" / "sim-factory" / "examples"
+
+
+class ExampleTests(unittest.TestCase):
+    def run_example(self, name):
+        result = subprocess.run([sys.executable, "-B", str(EXAMPLES / "dry_run.py"), name, "--json"],
+                                text=True, capture_output=True, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def check(self, name, *, base, prefix, commit_length, next_issue):
+        steps = self.run_example(name)
+        self.assertEqual(steps["select"]["selected"]["issue"], 1)
+        self.assertEqual(sorted(r["exit"] for r in steps["race"].values()), [0, 3])
+        self.assertEqual(steps["lateWrite"]["refused"], "claim_lost")
+        self.assertTrue(steps["takeOver"]["claim"]["branch"].startswith(prefix))
+        receipt = steps["receipt"]["receipt"]
+        self.assertEqual((receipt["passed"], receipt["bases"][0]["ref"]), (True, base))
+        self.assertEqual(len(receipt["commit"]), commit_length)
+        self.assertEqual(steps["earlyReview"]["ready"], False)
+        self.assertEqual((steps["review"]["ready"], steps["review"]["blockers"]), (True, []))
+        self.assertEqual([b["code"] for b in steps["afterBaseMoved"]["blockers"]], ["base_moved"])
+        self.assertEqual(steps["selectAfterMerge"]["selected"]["issue"], next_issue)
+
+    def test_web_service(self):
+        self.check("web-service", base="main", prefix="sim-factory/", commit_length=40, next_issue=2)
+
+    def test_docs_site(self):
+        self.check("docs-site", base="trunk", prefix="work/", commit_length=64, next_issue=2)
+
+    def test_examples_share_no_policy_values(self):
+        web, docs = (json.loads((EXAMPLES / n / "config.json").read_text()) for n in ("web-service", "docs-site"))
+        for field in ("host", "base", "account", "approvers", "checks"):
+            self.assertNotEqual(web[field], docs[field], field)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -4,6 +4,16 @@ All notable changes to the skills in this repo.
 
 ## [Unreleased]
 
+### Added
+- **`sim-factory`** — moves approved GitHub issues to reviewed pull requests
+  without two workers on the same job. `select` explains the next issue.
+  `claim` gives one worker an exclusive, expiring claim on one issue revision
+  and its paths, stored in one Git ref that changes only by compare-and-swap.
+  `checkpoint` moves the work branch and the claim in one atomic push, so a
+  replaced worker cannot write. `receipt` runs the configured commands on the
+  commit merged with its base. `review` reports ready or lists the blockers.
+  A person merges. Two example projects run the full path offline.
+
 ### Changed
 - **`adversarial-review`** — replaced separate mode/rigor choices with one
   optional `low | auto | max` intensity control, defaulting to `auto`. Reviews

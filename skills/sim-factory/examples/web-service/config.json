@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "host": "github.com",
+  "repo": "example/web-service",
+  "account": "octo-bot",
+  "base": "main",
+  "approvers": [
+    "octo-owner"
+  ],
+  "checks": [
+    {
+      "name": "tests",
+      "kind": "test",
+      "command": [
+        "{python}",
+        "-B",
+        "-m",
+        "unittest",
+        "-q"
+      ],
+      "timeoutSeconds": 120
+    },
+    {
+      "name": "compile",
+      "kind": "build",
+      "command": [
+        "{python}",
+        "-B",
+        "-c",
+        "import app.accounts"
+      ],
+      "timeoutSeconds": 120
+    }
+  ]
+}

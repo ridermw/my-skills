@@ -17,6 +17,7 @@ skill's own instructions travel together without a build or installation step.
 | [`sync-repos`](skills/sync-repos/) | this repo | Bulk-update a folder of git clones in one pass: fetch, fast-forward, and report what advanced, what's dirty, what diverged, and what errored. Deliberately safe — `fetch` and `--ff-only` only; never force, reset, stash, or push. |
 | [`skills-sync`](skills/skills-sync/) | this repo | Refresh installed skills with the CLI's own commands, then find the ones not earning their place. A read-only audit reads Copilot CLI and Scout session logs to list skills that are never used, no longer used, too heavy, or broken. Approved removals are moved to an archive and can be restored. |
 | [`game-lab`](skills/game-lab/) | this repo | Gate browser games with deterministic captures, visual diffs, frame timing, gameplay evidence and council scores. Standard runs stay bounded; opt-in overnight and budgeted sessions pivot between campaigns, protect verified builds and package an offline morning report. |
+| [`sim-factory`](skills/sim-factory/) | this repo | Move approved GitHub issues to reviewed pull requests when several agents share one queue. Explains which issue is next, gives one worker an exclusive claim that expires, records test receipts for the exact commit merged with its base, and lists what blocks a merge. Works with any project on github.com or GitHub Enterprise. A person merges; the tool has no merge, deploy or settings command. |
 | [`ado-pr-build-monitor`](skills/ado-pr-build-monitor/) | this repo | Watch an Azure DevOps PR's build/policy gates to a terminal state, confirm work-item linkage, and on failure surface the failing stage plus root-cause log lines. Read-only: never comments, votes, or completes the PR. |
 | [`plan-exit-review`](skills/plan-exit-review/) | [Garry Tan](https://github.com/garrytan/gstack) (MIT), adapted | Bounded, interactive engineering-readiness review of a plan before coding: scope challenge → architecture → code → tests → performance, with recommendation-first questions. Review only. |
 | [`plan-mega-review`](skills/plan-mega-review/) | [Garry Tan](https://github.com/garrytan/gstack) (MIT), adapted | Maximum-rigor review for high-risk/cross-cutting plans (EXPANSION / HOLD / REDUCTION): system audit, failure-mode registry, threat model, observability + deploy. Review only. |
@@ -81,6 +82,11 @@ runtime prerequisites below:
   See the [overnight example](skills/game-lab/SKILL.md#overnight-example-bash).
   Start in a fresh lab; existing ledgers retain standard stopping behavior.
 
+- `sim-factory` — Python 3.9+ stdlib, Git 2.38+ and the `gh` CLI. Workers need permission to
+  push branches. GitHub Actions is not necessary. Try it without an account or network:
+  `python3 skills/sim-factory/examples/dry_run.py`. Commands write to the remote only with
+  `--apply`. See [Connect a project](skills/sim-factory/SKILL.md#connect-a-project) and the
+  [limits](skills/sim-factory/SKILL.md#limits).
 - `sync-repos` — needs `git` on `PATH` and an agent that can run shell commands.
   Its reference loop uses Bash/POSIX utilities; native Windows hosts need Git
   Bash/WSL or a faithful PowerShell translation. Fetch filters are preserved;
@@ -199,7 +205,8 @@ modifications. See [`NOTICE`](NOTICE).
 ## License
 
 [MIT](LICENSE) © Matthew Williams covers this repo's own work (`project-room`,
-`adversarial-review`, `sync-repos`, `skills-sync`, `game-lab`, `ado-pr-build-monitor`).
+`adversarial-review`, `sync-repos`, `skills-sync`, `game-lab`, `sim-factory`,
+`ado-pr-build-monitor`).
 The adapted `plan-exit-review` / `plan-mega-review` are MIT © Garry Tan with
 modifications MIT © Matthew Williams — see each folder's `LICENSE` and
 [`NOTICE`](NOTICE).
