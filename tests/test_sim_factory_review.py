@@ -117,27 +117,39 @@ class BlockerTests(ReviewFixture):
         self.assertEqual(self.blockers(self.held, self.good), ["unrecorded_commit"])  # The API can answer late.
 
     def test_change_during_the_review_is_a_blocker(self):
-        """The second read of the pull request is the last step, so a change before it must be found."""
-        def after_first(action):
+        """The last reads are the queue, the pull request and then all Git refs."""
+        def after_first(action, read=2):
             calls = []
 
             def read_pull():
                 calls.append(1)
-                return (action() or self.good) if len(calls) == 2 else self.good
+                return (action() or self.good) if len(calls) == read else self.good
             self.snap["issues"][0] = issue(4)
             return [b["code"] for b in reviews.review(self.store(), lambda: copy.deepcopy(self.snap), read_pull, self.config, 4,
                                                       now=lambda: NOW)["blockers"]]
         for change in ({"headCommit": "f" * 40}, {"checks": "FAILURE"}, {"unresolvedThreads": 1}, {"closes": []},
                        {"reviews": [{"author": "peer", "state": "CHANGES_REQUESTED", "commit": "0"}]}):
             self.assertEqual(after_first(lambda: {**self.good, **change}), ["changed_during_review"], change)
-        self.assertEqual(after_first(lambda: self.snap.update(complete=False)), ["changed_during_review"])
+        self.assertEqual(after_first(lambda: self.snap.update(complete=False), read=1), ["changed_during_review"])
         self.snap["complete"] = True
-        self.assertEqual(after_first(lambda: self.snap["issues"][0]["labels"].append("status:blocked")),
+        self.assertEqual(after_first(lambda: self.snap["issues"][0]["labels"].append("status:blocked"), read=1),
                          ["changed_during_review"])
         self.assertEqual(after_first(lambda: self.claim(5, repo=self.two, owner="worker-b") and None),
                          ["changed_during_review"])
         self.assertEqual(after_first(lambda: self.move_base({"docs.md": "new\n"}) and None),
                          ["changed_during_review"])
+
+    def test_change_during_the_slow_last_queue_read_is_a_blocker(self):
+        queue_reads = []
+
+        def read_queue():
+            queue_reads.append(1)
+            return copy.deepcopy(self.snap)
+
+        def read_pull():
+            return {**self.good, "checks": "FAILURE"} if len(queue_reads) > 1 else self.good
+        result = reviews.review(self.store(), read_queue, read_pull, self.config, 4, now=lambda: NOW)
+        self.assertEqual([b["code"] for b in result["blockers"]], ["changed_during_review"])
 
     def test_push_during_the_review_is_a_blocker_when_github_answers_late(self):
         def read_pull(calls=[]):

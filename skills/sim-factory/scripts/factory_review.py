@@ -9,7 +9,7 @@ import factory_claims as claims
 import factory_queue as queue
 import factory_receipt as receipts
 from factory_claims import ClaimStore, Refused
-from factory_git import remote_tip
+from factory_git import remote_tip, remote_tips
 from factory_queue import reason
 
 
@@ -149,13 +149,16 @@ def review(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], read_pul
     gates = sorted(set(item["labels"]) & set(config["labels"]["humanGates"]))
     if gates:
         notes.append(reason("human_gate", f"a person must accept: {', '.join(gates)}"))
-    pull_again, snapshot_again = read_pull(), read_queue()
+    # The queue read is slow, so it is first. The Git refs are last, because GitHub can report a push late.
+    snapshot_again = read_queue()
+    pull_again = read_pull()
+    refs = {receipts.heads(config["base"]): base_before, store.ref: ledger.oid}
+    if branch_tip:
+        refs[receipts.heads(held["branch"])] = branch_tip
     if (pull_again != pull or snapshot_again.get("complete") != snapshot.get("complete")
             or claims.find_issue(snapshot_again, number) != item or prerequisites(snapshot_again) != waiting
             or (config_commit and config_commit != base_before)
-            or (branch_tip and remote_tip(store.repo, store.remote, receipts.heads(held["branch"])) != branch_tip)
-            or store.read().oid != ledger.oid
-            or remote_tip(store.repo, store.remote, receipts.heads(config["base"])) != base_before):
+            or remote_tips(store.repo, store.remote, list(refs)) != list(refs.values())):
         blockers.append(reason("changed_during_review",
                                "the pull request, issue, base or claim changed; run review again"))
     unique = list({p["code"]: p for p in reversed(blockers)}.values())[::-1]

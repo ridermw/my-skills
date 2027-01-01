@@ -69,6 +69,12 @@ def remote_tip(repo: Path, remote: str, ref: str) -> str | None:
     return None
 
 
+def remote_tips(repo: Path, remote: str, refs: list[str]) -> list[str | None]:
+    """Read several refs in one request, so that the values belong to the same time."""
+    found = dict(line.split("\t")[::-1] for line in git(repo, "ls-remote", remote, *refs).splitlines())
+    return [found.get(ref) for ref in refs]
+
+
 def fetch_ref(repo: Path, remote: str, ref: str) -> str:
     """Fetch one ref without a change to branches, tags or FETCH_HEAD in the clone."""
     temporary = f"refs/sim-factory-tmp/{uuid.uuid4().hex}"

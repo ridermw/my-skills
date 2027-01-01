@@ -147,6 +147,8 @@ record their work and release it.
 - If agents use the account of an approver, GitHub cannot show who approved. Give agents a separate
   account.
 - An issue can change between the last read and the push. Each later command finds this change.
+- `review` reads the queue, the pull request and the Git refs again at its end, but not at the same instant. A
+  change in these last seconds can be absent from the report. Look at the pull request page before you merge.
 - `receipt --apply` and `review --rerun` run code from the branch on your computer with your user permissions. The tool removes GitHub
   token variables, but it is not a sandbox.
 - Full logs stay on the computer that ran the checks. The receipt keeps a hash and the size.
