@@ -482,6 +482,15 @@ class FeedbackTests(GitFixture):
             self.assertNotRegex(self.draft(what=f"It failed for {text} today")["text"], r"worker|factory-bot", text)
         self.assertNotIn("hidden", self.draft(what="It failed.\n\n\tdef hidden():\n\nEnd.")["text"])
 
+    def test_private_name_and_text_can_use_different_forms_of_a_character(self):
+        for name, text, hidden in (("\uff21lice", "Alice", "lice"), ("Jose\u0301", "Jos\u00e9", "Jos"),
+                                   ("Jos\u00e9", "Jose\u0301", "Jos"), ("wor\u200bker", "worker", "worker"),
+                                   ("Ada  Example", "Ada\nExample", "Ada")):
+            result = self.draft(what=f"It failed for {text} today", private=[name])["text"]
+            self.assertNotIn(hidden, result, (name, text))
+            self.assertIn("It failed for [name removed] today", result)
+        self.assertIn("It failed", self.draft(what="It failed", private=["\u200b", " "])["text"])
+
     def test_report_without_steps_is_refused_when_the_upstream_format_needs_them(self):
         for kind in ("bug", "feedback"):
             for steps in ("", "  ", "\u200b"):

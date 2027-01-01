@@ -48,17 +48,22 @@ REMOVE = (
 )
 
 
+def _plain(text: str) -> str:
+    """Use one form for each character, and remove invisible ones. They can hide a private name from the filters."""
+    text = unicodedata.normalize("NFKC", text.replace("\r\n", "\n"))
+    return "".join(c if c in "\n\t" or c.isprintable() else " " if c.isspace() else "" for c in text)
+
+
 def redact(text: str, private: list[str]) -> str:
     """Remove code, links, paths, IDs and the known private names. A person must still read the result."""
-    # Do this first. An invisible character can hide a private name from the filters.
-    text = unicodedata.normalize("NFKC", text.replace("\r\n", "\n"))
-    text = "".join(c if c in "\n\t" or c.isprintable() else " " if c.isspace() else "" for c in text)
+    text = _plain(text)
     for pattern, replacement in REMOVE_FIRST:
         text = pattern.sub(replacement, text)
     for pattern, replacement in REMOVE:
         text = pattern.sub(replacement, text)
-    for value in sorted({v.strip() for v in private if v and v.strip()}, key=len, reverse=True):
-        text = re.sub(rf"(?<!\w){re.escape(value)}(?!\w)", "[name removed]", text, flags=re.I)
+    for words in sorted({tuple(_plain(v).split()) for v in private if v} - {()}, key=lambda w: -len("".join(w))):
+        value = r"\s+".join(re.escape(word) for word in words)
+        text = re.sub(rf"(?<!\w){value}(?!\w)", "[name removed]", text, flags=re.I)
     # A heading or a check box in the text could change the meaning of the report.
     return re.sub(r"(?m)^[ \t]*(#+[ \t]*|[-*][ \t]*\[.\][ \t]*)", "", text).strip()
 
