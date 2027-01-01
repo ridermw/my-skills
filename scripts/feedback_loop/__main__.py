@@ -25,12 +25,16 @@ def known_tests() -> set[str]:
 
 
 def event_issue() -> tuple[int, bool]:
-    """Return the issue number and whether a comment started the run. The workflow admits only collaborators."""
+    """Return the issue number and whether the run can change an approval.
+
+    The workflow admits comments only from collaborators. Visitors cannot set labels.
+    """
     event: Any = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-    number = event.get("issue", {}).get("number") if isinstance(event, dict) else None
+    issue = event.get("issue") if isinstance(event, dict) else None
+    number = issue.get("number") if isinstance(issue, dict) else None
     if type(number) is not int or number < 1:
         raise loop.LoopError("the event has no issue number")
-    return number, "comment" in event
+    return number, "comment" in event or loop.APPROVED in {label["name"] for label in issue.get("labels", [])}
 
 
 def check(name: str) -> int:
@@ -57,8 +61,8 @@ def main(args: list[str]) -> int:
                          pause=1 if args == ["weekly"] else 0)
         api = Api(os.environ["GITHUB_REPOSITORY"], send)
         if args == ["triage"]:
-            number, commented = event_issue()
-            loop.triage(api, config, known_skills(), number, urgent=commented)
+            number, urgent = event_issue()
+            loop.triage(api, config, known_skills(), number, urgent=urgent)
             return 0
         failed = review.weekly(api, config, known_skills(), known_tests(), datetime.now(timezone.utc))
         if failed:

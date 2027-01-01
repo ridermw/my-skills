@@ -32,6 +32,7 @@ class ReviewCase(unittest.TestCase):
 
     def review(self):
         self.hub.writes.clear()
+        self.hub.remaining = min(self.hub.remaining, 1000)
         with contextlib.redirect_stdout(io.StringIO()):
             failures = review.weekly(Api("octo/skills", self.hub.send), self.config, SKILLS, TESTS, self.now)
         return failures
@@ -118,6 +119,23 @@ class TrackingIssueTests(ReviewCase):
         self.review()
         self.assertNotIn("status:approved", self.hub.names(number))
 
+    def test_repeated_reviews_reach_each_approved_item(self):
+        for index in range(130):
+            number = self.hub.issue(OTHER + str(index), OWNER, labels=["status:approved", "skill:game-lab", "skill-feedback"])
+            self.approve(number)
+        self.hub.issues[1]["body"] += "changed"
+        for _ in range(40):
+            self.hub.remaining = 1000
+            self.review()
+        self.assertNotIn("status:approved", self.hub.names(1))
+
+    def test_an_approval_that_failed_its_check_does_not_hide_reports(self):
+        bad = self.hub.issue(EXAMPLE, "one", labels=["status:approved"])
+        self.hub.failing.add(bad)
+        number = self.hub.issue(EXAMPLE, "two")
+        self.review()
+        self.assertEqual([row[1] for row in self.rows("Top candidates")], [f"#{number}"])
+
     def test_an_issue_that_changed_now_is_left_to_its_triage_run(self):
         number = self.hub.issue(EXAMPLE, created="2026-12-19T23:55:00Z")
         self.review()
@@ -125,11 +143,12 @@ class TrackingIssueTests(ReviewCase):
         self.assertEqual(self.rows("Top candidates")[0][1], f"#{number}")
 
     def test_low_request_quota_limits_the_number_of_checked_issues(self):
-        self.hub.remaining = 140
-        for index in range(20):
-            self.hub.issue(EXAMPLE, f"user{index}")
+        self.hub.remaining = 400
+        for index in range(35):
+            number = self.hub.issue(EXAMPLE, f"user{index}")
+            self.hub.comments[number] = [{"id": 1, "body": "noise", "user": {"login": "x"}}] * 901
         self.review()
-        self.assertLess(len(self.hub.writes), 30)
+        self.assertGreater(self.hub.remaining, 50)
         self.assertIn("were not checked", self.section("Limits"))
 
     def test_one_tracking_issue_is_created_and_then_updated(self):
@@ -244,6 +263,13 @@ class OutcomeTests(ReviewCase):
                 row = self.rows("Outcome of merged fixes")[0]
                 self.assertEqual(row[2], "missing")
                 self.assertNotIn("close", row[3].casefold())
+
+    def test_a_fix_that_is_too_old_to_read_is_shown_as_unknown(self):
+        number = self.fixed(labels=["status:verifying"])
+        for index in range(301):
+            self.hub.pull("other", "2026-12-11T00:00:00Z", number=100 + index)
+        self.review()
+        self.assertEqual([row[:2] for row in self.rows("Outcome of merged fixes")], [[f"#{number}", "not found"]])
 
     def test_incomplete_history_does_not_give_a_result(self):
         self.fixed()

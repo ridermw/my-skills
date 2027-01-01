@@ -26,6 +26,7 @@ def settings(**changes):
 class TriageCase(unittest.TestCase):
     def setUp(self):
         self.hub = FakeGitHub()
+        self.hub.remaining = 100_000
         self.config = settings()
 
     def triage(self, number, **options):
@@ -192,9 +193,9 @@ class HostileTextTests(TriageCase):
         self.hub.remaining = 200
         number = self.hub.issue(EXAMPLE)
         self.triage(number)
-        self.assertEqual((len(self.hub.reads), self.hub.writes), (1, []))
+        self.assertEqual((self.hub.remaining, self.hub.writes), (200, []))
         changed = self.hub.issue(EXAMPLE, labels=["status:approved"])
-        self.triage(changed)
+        self.triage(changed, urgent=True)
         self.assert_state(changed, "status:proposed")
         self.approve(number)
         self.triage(number, urgent=True)
@@ -213,7 +214,40 @@ class HostileTextTests(TriageCase):
         self.assert_state(number, "status:proposed")
 
 
+    def test_two_status_comments_become_one(self):
+        number = self.hub.issue(EXAMPLE)
+        for _ in range(2):
+            self.hub.comment(number, loop.STATUS_MARK + "\nold", BOT)
+        self.triage(number)
+        first, second = self.hub.bot_comments(number)
+        self.assertIn("sim-factory approve", first)
+        self.assertNotIn(loop.STATUS_MARK, second)
+        self.triage(number)
+        self.assertEqual(self.hub.writes, [])
+
+
 class ApprovalTests(TriageCase):
+    def test_text_that_changes_during_the_run_is_not_approved(self):
+        number = self.hub.issue(EXAMPLE)
+        self.approve(number)
+
+        def edit(method, path):
+            if path.endswith("/comments?per_page=100&page=1"):
+                self.hub.issues[number]["body"] = EXAMPLE + "changed"
+
+        self.hub.before = edit
+        with self.assertRaises(loop.LoopError):
+            self.triage(number)
+        self.assertNotIn("status:approved", self.hub.names(number))
+
+    def test_a_fix_that_is_too_old_to_read_stays_verifying(self):
+        number = self.hub.issue(EXAMPLE, labels=["status:verifying"])
+        self.approve(number)
+        for index in range(301):
+            self.hub.pull("other", number=100 + index)
+        self.triage(number)
+        self.assert_state(number, "status:verifying")
+
     def test_a_withdrawn_approval_is_removed_before_other_labels(self):
         number = self.hub.issue(EXAMPLE, labels=["possible-duplicate", "skill:game-lab", "status:approved"])
         self.hub.failing_labels = {"possible-duplicate", "skill:game-lab"}

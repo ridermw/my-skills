@@ -14,7 +14,7 @@ class FakeGitHub:
     def __init__(self):
         self.issues, self.comments, self.pulls, self.labels = {}, {}, [], {"bug", "enhancement", "tracking-only"}
         self.writes, self.reads, self.now, self.failing = [], [], "2026-12-20T00:00:00Z", set()
-        self.remaining, self.failing_labels = 1000, set()
+        self.remaining, self.failing_labels, self.before = 1000, set(), lambda method, path: None
 
     def issue(self, body, author="reporter", title="Wrong summary", created="2026-12-01T10:00:00Z", labels=(), **more):
         number = more.pop("number", max(self.issues, default=0) + 1)
@@ -48,10 +48,14 @@ class FakeGitHub:
         return repr([(method, path, data) for method, path, data in self.writes])
 
     def send(self, method, path, data=None):
+        self.before(method, path)
         url = urlsplit(path)
         query = {key: values[0] for key, values in parse_qs(url.query).items()}
         if url.path == "/rate_limit":
             return 200, {"resources": {"core": {"limit": 1000, "remaining": self.remaining}}}
+        self.remaining -= 1
+        if self.remaining < 0:
+            return 403, None
         parts = [unquote(part) for part in url.path.split("/")][4:]
         if method != "GET":
             self.writes.append((method, url.path, data))

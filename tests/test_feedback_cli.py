@@ -70,6 +70,7 @@ class CommandTests(unittest.TestCase):
         self.hub.comment(number, command, OWNER)
         self.hub.remaining = 200
         self.run_command("triage", event={**event, "comment": {"body": "$(id)"}})
+        self.assertLess(self.hub.remaining, 200)
         self.hub.remaining = 1000
         self.assertIn("status:approved", self.hub.names(number))
         self.hub.pull(f"Report: #{number}\nRegression-test: tests/test_feedback_cli.py")

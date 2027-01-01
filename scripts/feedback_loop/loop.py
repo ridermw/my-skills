@@ -16,6 +16,7 @@ from .github_api import Api
 
 BOT = "github-actions[bot]"
 STATUS_MARK = "<!-- my-skills-feedback-status:v1 -->"
+REPLACED = "The first status comment in this issue replaces this comment."
 APPROVE_RE = re.compile(r"sim-factory approve ([0-9a-f]{64})")
 FIX_RE = re.compile(r"^(?:Report|Fixes|Closes|Resolves):?[ \t]+#([1-9][0-9]{0,8})[ \t]*$", re.M | re.I)
 TEST_RE = re.compile(r"^Regression-test:[ \t]*`?([^\s`]{1,300})", re.M | re.I)
@@ -76,6 +77,7 @@ class State:
     fixes: list[Fix]
     more_open: bool = False
     complete_since: datetime | None = None  # None means that the lists contain everything.
+    fixes_since: datetime | None = None
     known_labels: set[str] = field(default_factory=set)
 
 
@@ -135,9 +137,12 @@ def read_state(api: Api, skills: set[str], tests: set[str] = frozenset()) -> Sta
         named = {match.partition("::")[0] for match in TEST_RE.findall(report.normal(pull["body"])[:report.MAX_TEXT])}
         fixes.append(Fix(pull["number"], parse_time(pull["merged_at"]), numbers, min(named & tests, default=None)))
     # Each list is in descending order, so the last row of a cut list shows where complete data starts.
+    fixes_since = parse_time(pulls[-1]["updated_at"]) if more_pulls else None
     starts = [parse_time(rows[-1][key]) for rows, more, key in (
-        (opened, more_open, "created_at"), (closed, more_closed, "updated_at"), (pulls, more_pulls, "updated_at")) if more]
-    return State(items, fixes, more_open, max(starts, default=None))
+        (opened, more_open, "created_at"), (closed, more_closed, "updated_at")) if more]
+    if fixes_since:
+        starts.append(fixes_since)
+    return State(items, fixes, more_open, max(starts, default=None), fixes_since)
 
 
 def is_managed(item: Item, config: dict[str, Any]) -> bool:
@@ -172,6 +177,8 @@ def decide(item: Item, comments: list[dict[str, Any]], state: State, config: dic
         status = BLOCKED
     elif any(item.number in fix.reports and fix.merged > since for fix in state.fixes):
         status = VERIFYING
+    elif VERIFYING in item.labels and state.fixes_since and state.fixes_since > since:
+        status = VERIFYING  # The fix can be older than the pull requests that this run read.
     else:
         status = APPROVED if approval else PROPOSED
     problems = item.report.problems if item.report else ["Report format"]
@@ -261,7 +268,8 @@ def reconcile(api: Api, config: dict[str, Any], skills: set[str], state: State, 
         if APPROVED in item.labels:
             api.remove_label(number, APPROVED)
         raise LoopError(f"#{number} has too many comments; an owner must check it")
-    status = next((c for c in comments if login(c["user"]) == BOT and c["body"].startswith(STATUS_MARK)), None)
+    own = [c for c in comments if login(c["user"]) == BOT and c["body"].startswith(STATUS_MARK)]
+    status = own[0] if own else None
     known = status or any(login(c["user"]) in config["approvers"] for c in comments)
     if limit_flood and not known and is_flood(item, state, config):
         print(f"#{number}: the report limit is reached; the weekly review will read this issue")
@@ -280,21 +288,26 @@ def reconcile(api: Api, config: dict[str, Any], skills: set[str], state: State, 
         wanted.add(DUPLICATE)
     if found.secrets:
         wanted.add(SECRET)
+    if APPROVED in wanted - item.labels:
+        # The text can change while this run reads the comments.
+        fresh = api.get(f"issues/{number}")
+        if not fresh or report.revision(number, fresh["title"], fresh.get("body")) != report.revision(
+                number, item.title, item.body):
+            raise LoopError(f"#{number} changed during the run; its next triage run will read the new text")
     set_labels(api, item, wanted, {PROPOSED, APPROVED, VERIFYING, NEEDS_INFO, DUPLICATE, SECRET} | skill_labels, state)
     text = status_comment(item, found)
     if status is None:
         api.write("POST", f"issues/{number}/comments", {"body": text})
     elif status["body"] != text:
         api.write("PATCH", f"issues/comments/{status['id']}", {"body": text})
+    # Triage and the weekly review can each write a first comment at the same time.
+    for extra in own[1:]:
+        api.write("PATCH", f"issues/comments/{extra['id']}", {"body": REPLACED})
     return found
 
 
 def triage(api: Api, config: dict[str, Any], skills: set[str], number: int, urgent: bool = False) -> None:
     """Keep the last requests of the hour for approvals. Visitors can start many runs with edits."""
-    raw = api.get(f"issues/{number}")
-    if not raw or "pull_request" in raw or raw["state"] != "open":
-        return
-    urgent = urgent or APPROVED in {label["name"] for label in raw["labels"]}
     if not urgent and api.remaining() < TRIAGE_RESERVE:
         print(f"#{number}: the request quota is low; the weekly review will read this issue")
         return

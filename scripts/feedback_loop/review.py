@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import random
 from typing import Any
 from urllib.parse import quote
 
@@ -12,7 +13,7 @@ from .github_api import Api, ApiError
 REVIEW_MARK = "<!-- my-skills-feedback-review:v1 -->"
 TITLE = "Weekly feedback review"
 SWEEP_LIMIT, OUTCOME_WINDOW_DAYS = 100, 90
-REQUESTS_PER_ISSUE, REQUEST_RESERVE = 8, 100
+REQUEST_RESERVE = 100  # More than one issue and the tracking issue can use.
 TRIAGE_TIME = timedelta(minutes=10)  # Longer than the time limit of a triage job.
 MAX_CANDIDATES, MAX_ROWS, MAX_LINKS = 10, 20, 10
 SEVERITY_NAMES = {0: "not given", **{value: name for name, value in report.SEVERITIES.items()}}
@@ -60,7 +61,8 @@ def candidates(state: loop.State, status: dict[int, str], config: dict[str, Any]
                      and (i.state == "open" or i.reason == "duplicate")), key=lambda i: i.number)
     # Compare each report directly with approved work. A link in another report must not hide it.
     decided = [i for i in usable if status.get(i.number) in (loop.APPROVED, loop.BLOCKED)]
-    usable = [i for i in usable if i not in decided and not any(loop.same_problem(i, d) for d in decided)]
+    unchecked = [i for i in usable if i.number not in status and loop.APPROVED in i.labels]
+    usable = [i for i in usable if i not in decided and i not in unchecked and not any(loop.same_problem(i, d) for d in decided)]
     ranked = []
     for group in groups(usable):
         waiting = [i for i in group if status.get(i.number) != loop.VERIFYING]
@@ -91,7 +93,12 @@ def outcomes(state: loop.State, status: dict[int, str], config: dict[str, Any], 
     rows = []
     for item in sorted(state.items.values(), key=lambda i: i.number):
         fixes = [fix for fix in state.fixes if item.number in fix.reports and fix.merged > item.created]
-        if not fixes or not item.report or (item.state == "open" and status.get(item.number) != loop.VERIFYING):
+        verifying = status.get(item.number) == loop.VERIFYING
+        if not item.report or (item.state == "open" and not verifying):
+            continue
+        if not fixes:
+            if verifying:
+                rows.append([f"#{item.number}", "not found", "missing", "Not known. The fix is too old to read"])
             continue
         fix = max(fixes, key=lambda f: f.merged)
         days = (now - fix.merged).days
@@ -135,26 +142,31 @@ def weekly(api: Api, config: dict[str, Any], skills: set[str], tests: set[str], 
     state = loop.read_state(api, skills, tests)
     waiting = [i for i in state.items.values() if i.state == "open" and loop.is_managed(i, config)]
     # Check approvals first, then new issues, so that a flood cannot hide a withdrawn approval.
-    waiting.sort(key=lambda i: (loop.APPROVED not in i.labels, loop.PROPOSED in i.labels, -i.number))
+    # The random order lets repeated reviews reach each issue when one run cannot check them all.
+    random.shuffle(waiting)
+    waiting.sort(key=lambda i: (loop.APPROVED not in i.labels, loop.PROPOSED in i.labels))
     # A triage run can be active for an issue that changed now. Two writers could make two comments.
     settled = [i for i in waiting if i.updated < now - TRIAGE_TIME]
-    status = {i.number: name for i in waiting for name in (loop.VERIFYING, loop.BLOCKED, loop.APPROVED)
-              if name in i.labels}
-    limit = max(0, min(SWEEP_LIMIT, (api.remaining() - REQUEST_RESERVE) // REQUESTS_PER_ISSUE))
+    status = {i.number: name for i in waiting for name in (loop.VERIFYING, loop.BLOCKED) if name in i.labels}
     failed: list[int] = []
-    for item in settled[:limit]:
+    checked = 0
+    for item in settled[:SWEEP_LIMIT]:
+        if api.remaining() < REQUEST_RESERVE:
+            break
+        checked += 1
         try:
             found = loop.reconcile(api, config, skills, state, item.number, limit_flood=False)
         except (ApiError, loop.LoopError):
             failed.append(item.number)
+            status.pop(item.number, None)
             continue
         if found:
             status[item.number] = found.status
     notes = []
     if failed:
         notes.append(f"The review could not check {links(sorted(failed))}.")
-    if len(settled) > limit:
-        notes.append(f"{len(settled) - limit} open issues were not checked. Start the review again after one hour.")
+    if len(settled) > checked:
+        notes.append(f"{len(settled) - checked} open issues were not checked. Start the review again after one hour.")
     if state.more_open:
         notes.append("There are more open issues than the review can read.")
     if state.complete_since:
