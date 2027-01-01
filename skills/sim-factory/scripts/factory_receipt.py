@@ -275,7 +275,8 @@ def record(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], config: 
         if current["head"] != head:
             raise Refused("wrong_commit", "the work commit changed during the checks. Run them again.")
         text = json.dumps(receipt, indent=2, sort_keys=True) + "\n"
-        return Change(receipt, f"Receipt #{number} for {head[:12]}", files={receipt_path(number, head): text})
+        return Change(receipt, f"Receipt #{number} for {head[:12]}", files={receipt_path(number, head): text},
+                      still_valid=claims.lease_check(current, now))
 
     return {"receipt": store.update(decide), "evidence": str(evidence)}
 

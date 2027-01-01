@@ -177,6 +177,26 @@ class FenceTests(ClaimFixture):
         self.refused("claim_expired", claims.checkpoint, self.store(), slow_queue, self.config, 4,
                      owner=held["owner"], token=held["token"], now=lambda: clock[0], note="late")
 
+    def test_lease_is_checked_immediately_before_each_push(self):
+        """Any step between the first check and the push can be slow, so all writes use the same last check."""
+        held, clock, test = self.claim(), [NOW], self
+
+        class Slow(claims.ClaimStore):
+            def _commit(store, *args):
+                clock[0] = later(hours=1)
+                return super()._commit(*args)
+        commit = self.commit(self.one, {"src/m4/a.ts": "one\n"})
+        before = self.remote_tip(self.config["claimRef"])
+        common = {"owner": held["owner"], "token": held["token"], "now": lambda: clock[0]}
+        for call in (
+            lambda store: claims.checkpoint(store, lambda: test.snap, test.config, 4, commit=commit, **common),
+            lambda store: claims.release(store, 4, outcome="abandon", **common),
+        ):
+            clock[0] = NOW
+            self.refused("claim_expired", call, self.store(kind=Slow))
+        self.assertEqual(self.remote_tip(self.config["claimRef"]), before)
+        self.assertIsNone(self.remote_tip("refs/heads/" + held["branch"]))
+
     def test_replaced_worker_cannot_write_or_release(self):
         old = self.claim()
         self.claim(repo=self.two, owner="worker-b", take_over=old["token"], now=later(hours=2))
@@ -353,6 +373,18 @@ class ClaimCommandTests(ClaimFixture):
         """A fixture can contain false approvals, so it must not control a real repository."""
         self.git(self.one, "remote", "set-url", "origin", "https://github.example.com/example/service.git")
         self.assertIn("local", self.run_cli("claim", "4", "--owner", "a", "--apply", code=1))
+
+    def test_ssh_address_is_not_local_when_a_folder_has_the_same_name(self):
+        address = "git@github.example.com:example/service.git"
+        (self.one / address).mkdir(parents=True)
+        self.git(self.one, "remote", "set-url", "origin", address)
+        self.assertIn("local", self.run_cli("claim", "4", "--owner", "a", "--apply", code=1))
+
+    def test_local_path_can_contain_a_colon_after_a_slash(self):
+        path = self.root / "a:b.git"
+        self.git(self.root, "clone", "-q", "--bare", str(self.remote), str(path))
+        self.git(self.one, "remote", "set-url", "origin", str(path))
+        self.assertTrue(self.run_cli("claim", "4", "--owner", "a", "--apply")["applied"])
 
     def test_second_push_address_cannot_receive_a_claim(self):
         """Git pushes to each address, but shows only the first one by default."""

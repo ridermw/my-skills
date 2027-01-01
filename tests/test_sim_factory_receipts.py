@@ -139,6 +139,19 @@ class RecordTests(ReceiptFixture):
                             now=lambda: clock[0])
         self.assertEqual(caught.exception.code, "claim_expired")
 
+    def test_claim_that_expires_while_the_receipt_is_written_cannot_record(self):
+        held, clock = self.work(), [NOW]
+
+        class Slow(claims.ClaimStore):
+            def _commit(store, ledger, data, change):
+                if change.files:
+                    clock[0] = later(hours=1)
+                return super()._commit(ledger, data, change)
+        with self.assertRaises(claims.Refused) as caught:
+            receipts.record(self.store(kind=Slow), lambda: self.snap, self.config, 4, owner=held["owner"],
+                            token=held["token"], now=lambda: clock[0])
+        self.assertEqual(caught.exception.code, "claim_expired")
+
     def test_one_command_of_any_kind_is_a_complete_evaluator(self):
         self.config.update(requiredKinds=[], checks=[
             {"name": "docs", "kind": "links", "command": ["git", "rev-parse", "HEAD"]}])

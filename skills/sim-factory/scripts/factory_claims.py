@@ -49,6 +49,7 @@ class Change(NamedTuple):
     message: str
     files: dict[str, str] = {}
     branch: tuple[str, str | None, str] | None = None  # full ref, expected commit, new commit
+    still_valid: Callable[[], None] | None = None  # raises Refused if the lease ended; runs just before the push
 
 
 class ClaimStore:
@@ -108,6 +109,8 @@ class ClaimStore:
             data = copy.deepcopy(ledger.data)
             change = decide(ledger, data)
             new = self._commit(ledger, data, change)
+            if change.still_valid:
+                change.still_valid()
             pushed, detail = self.push(ledger.oid, new, change.branch)
             if pushed:
                 return change.result
@@ -142,13 +145,22 @@ def find_issue(snapshot: dict[str, Any], number: int) -> dict[str, Any]:
     return by_number[number]
 
 
+def lease_check(held: dict[str, Any], now: Callable[[], datetime]) -> Callable[[], None]:
+    """Make the last check before a push. Keep the current expiry, because a checkpoint changes it in the record."""
+    expires, token = held["expiresAt"], held["token"]
+
+    def check() -> None:
+        if now() >= parse_time(expires):
+            raise Refused("claim_expired", f"the claim expired at {expires}. Use --take-over {token}.")
+    return check
+
+
 def authorize(data: dict[str, Any], number: int, owner: str, token: str, now: datetime) -> dict[str, Any]:
     """Return the claim only if this worker holds it now."""
     held = data["claims"].get(str(number))
     if not held or held["token"] != token or held["owner"] != owner or held["state"] != "active":
         raise Refused("claim_lost", f"{owner} does not hold #{number} with token {token}. Stop work on it.")
-    if now >= parse_time(held["expiresAt"]):
-        raise Refused("claim_expired", f"the claim expired at {held['expiresAt']}. Use --take-over {token}.")
+    lease_check(held, lambda: now)()
     return held
 
 
@@ -249,6 +261,7 @@ def checkpoint(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], conf
         snapshot = read_queue()  # This can be slow, so check the time after it.
         time_now = now()
         held = authorize(data, number, owner, token, time_now)
+        still_valid = lease_check(held, now)
         check_scope(snapshot, config, held)
         branch = None
         if new_head and new_head != held["head"]:
@@ -265,7 +278,7 @@ def checkpoint(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], conf
             held["checkpoint"] = {"commit": held["head"], "note": note or last.get("note"),
                                   "next": next_step or last.get("next"), "at": format_time(time_now)}
         held["expiresAt"] = _lease_end(config, time_now)
-        return Change(held, f"Checkpoint #{number} for {owner}", branch=branch)
+        return Change(held, f"Checkpoint #{number} for {owner}", branch=branch, still_valid=still_valid)
 
     return run_change(store, decide, apply)
 
@@ -279,6 +292,6 @@ def release(store: ClaimStore, number: int, *, owner: str, token: str, outcome: 
             raise Refused("no_commit", "record a commit with checkpoint before review")
         held["state"] = {"review": "in_review", "abandon": "released"}[outcome]
         held["releasedAt"] = format_time(now())
-        return Change(held, f"Release #{number} for {owner}: {outcome}")
+        return Change(held, f"Release #{number} for {owner}: {outcome}", still_valid=lease_check(held, now))
 
     return run_change(store, decide, apply)

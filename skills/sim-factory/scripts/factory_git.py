@@ -106,5 +106,7 @@ def is_local_remote(repo: Path, remote: str) -> bool:
     def local(url: str) -> bool:
         if url.startswith("file:///"):
             return True
-        return not re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", url) and (Path(repo) / url).is_dir()
+        # Git uses the same rule: a colon before the first slash means SSH or a transport helper.
+        drive = os.name == "nt" and re.match(r"[A-Za-z]:[\\/]", url)
+        return (bool(drive) or ":" not in url.partition("/")[0]) and (Path(repo) / url).is_dir()
     return local(remote_url(repo, remote)) and local(remote_url(repo, remote, push=True))
