@@ -5,6 +5,11 @@ All notable changes to the skills in this repo.
 ## [Unreleased]
 
 ### Added
+- **Feedback loop** — issue forms and report format v1 for bugs, improvements and
+  skill feedback from other repositories. One Action triages reports and updates
+  one comment. A weekly Action ranks open reports and checks whether a problem
+  returned after its fix. Approval is a comment with the hash of the exact issue
+  text, so a changed issue needs a new approval. See `CONTRIBUTING.md`.
 - **`sim-factory`** — moves approved GitHub issues to reviewed pull requests
   without two workers on the same job. `select` explains the next issue.
   `claim` gives one worker an exclusive, expiring claim on one issue revision

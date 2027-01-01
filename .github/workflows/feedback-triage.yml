@@ -1,0 +1,41 @@
+name: Feedback triage
+
+# Issue text is untrusted. No step may put it in an expression, a shell command or a path.
+# The script reads only the issue number from the event file and gets all other facts from the API.
+on:
+  issues:
+    types: [opened, edited, reopened, labeled, unlabeled]
+  # Approval is a comment. This trigger is safe here because the job runs only default-branch code and no step uses
+  # the comment text. The script accepts an approval only from a listed approver.
+  issue_comment: # zizmor: ignore[dangerous-triggers]
+    types: [created, edited, deleted]
+
+permissions: {}
+
+jobs:
+  triage:
+    # Only people with repository access can add labels or start a run with a comment.
+    if: >-
+      (github.event_name == 'issues' &&
+       (!contains(fromJSON('["labeled", "unlabeled"]'), github.event.action) ||
+        startsWith(github.event.label.name, 'status:'))) ||
+      (github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
+       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Check out the script and settings.
+      issues: write # Write labels and the status comment.
+      pull-requests: read # Find merged fixes for a report.
+    # One run for each issue. A new event replaces the run that waits, and each run reads the current state.
+    concurrency:
+      group: feedback-triage-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      # These events always use the default branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -B -m scripts.feedback_loop triage
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

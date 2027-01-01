@@ -154,6 +154,11 @@ of test or verification sessions to `exclude_sessions`.
 
 ## Contributing
 
+To report a bug, an idea or a result from your own repository, open
+[a new issue](https://github.com/ridermw/my-skills/issues/new/choose).
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the report format, the approval step
+and the outcome check.
+
 Each skill must stay **self-contained** — a single `SKILL.md`, plus optional
 supporting `.md` files (or self-contained helper scripts under `scripts/` when
 deterministic verification belongs in code rather than prose) in the same
