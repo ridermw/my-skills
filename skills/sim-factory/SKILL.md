@@ -52,8 +52,9 @@ factory board --output board.html --markdown board.md
 ```
 
 - **Needs you** is first: pull requests that are ready to merge, issues that need a person, and proposals.
-- A pull request from a claim is ready only if `review` reports no blocker. For other pull requests, the page says
-  only that GitHub shows no blocker.
+- A pull request from a claim is ready only if `review` reports no blocker. It is never ready after the claim
+  ended, for example because its issue is closed. For other pull requests, the page says only that GitHub shows
+  no blocker.
 - An issue without a status label is in the column No status. It is not in Needs you, because nobody asked for
   an approval.
 - The page does not update. Look at the time of the data, and run the command again.

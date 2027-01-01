@@ -19,6 +19,9 @@ from factory_queue import FactoryError, parse_time
 COLUMNS = (("proposed", "Proposed"), ("approved", "Approved"), ("progress", "In progress"),
            ("verifying", "Verifying"), ("blocked", "Blocked"), ("none", "No status"))
 OPEN_DEPENDENCY = ("dependency_open", "dependency_unknown", "dependency_not_merged", "dependency_not_completed")
+HISTORY_FACTS = ("number", "headBranch", "crossRepo", "baseBranch", "closes")
+OPEN_FACTS = (*HISTORY_FACTS, "isDraft", "mergeable", "unresolvedThreads", "checks")
+REVIEW_FACTS = ("state", "author", "headCommit", "reviews")
 
 
 class Raw(str):
@@ -54,22 +57,49 @@ def _span(value: timedelta) -> str:
 # Claims and pull requests
 # ---------------------------------------------------------------------------
 
+def _is_open(pull: dict[str, Any]) -> bool:
+    return (pull.get("state") or "OPEN") == "OPEN"
+
+
+def check_pull(pull: dict[str, Any], names: tuple[str, ...] = ()) -> None:
+    """A queue file can lack a fact that the board or a review cannot work without."""
+    names = names or (OPEN_FACTS if _is_open(pull) else HISTORY_FACTS)
+    absent = [name for name in names if name not in pull]
+    if absent:
+        raise FactoryError(f"Pull request #{pull.get('number')} has no {', '.join(absent)}")
+
+
 def _claim_pulls(held: dict[str, Any], pulls: list[dict[str, Any]], base: str) -> list[dict[str, Any]]:
     """A branch can have one pull request for each base. The first one is for the configured base, if it exists."""
     found = [p for p in pulls if p["headBranch"] == held["branch"] and not p["crossRepo"]]
     return sorted(found, key=lambda p: p["baseBranch"] != base)
 
 
-def _with_open_pulls(snapshot: dict[str, Any]) -> dict[str, Any]:
-    """Add each open pull request to its issues. The queue was read earlier, so its facts can be old."""
-    issues = []
+def _with_pulls(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Put the facts of the pull requests into their issues, because the queue was read earlier. Keep the open ones."""
+    issues, pulls = [], snapshot.get("pulls", [])
     for item in snapshot["issues"]:
-        new = [{"number": p["number"], "state": "OPEN", "base": p["baseBranch"], "head": p["headBranch"],
-                "mergedAt": None} for p in snapshot.get("pulls", []) if item["number"] in p["closes"]]
-        numbers = {p["number"] for p in new}
-        old = [p for p in item["pullRequests"] if p["number"] not in numbers or not queue.is_local(p)]
-        issues.append({**item, "pullRequests": [*old, *new]})
-    return {**snapshot, "issues": issues}
+        newer = {p["number"]: p for p in pulls if item["number"] in p["closes"]}
+        known = [p for p in item["pullRequests"] if p["number"] in newer and queue.is_local(p)]
+        merged = {p["number"]: p.get("mergedAt") for p in known}
+        facts = [{"number": number, "state": p.get("state") or "OPEN", "base": p["baseBranch"],
+                  # A branch of a fork is never the branch of a claim, also if it has the same name.
+                  "head": None if p["crossRepo"] else p["headBranch"],
+                  "mergedAt": p.get("mergedAt") or merged.get(number)}
+                 for number, p in newer.items()]
+        issues.append({**item, "pullRequests": [*(p for p in item["pullRequests"] if p not in known), *facts]})
+    return {**snapshot, "issues": issues, "pulls": [p for p in pulls if _is_open(p)]}
+
+
+def _ended_claim(pull: dict[str, Any], records: dict[str, Any], config: dict[str, Any]) -> int | None:
+    """Return the issue, if this branch is from a claim. Ask only about a pull request that no live claim has."""
+    if pull["crossRepo"]:
+        return None
+    for key, held in records.items():
+        if pull["headBranch"] in (held["branch"], (held.get("previous") or {}).get("branch")):
+            return int(key)
+    older = re.fullmatch(re.escape(config["branchPrefix"]) + r"issue-(\d+)-\d+", pull["headBranch"])
+    return int(older[1]) if older else None
 
 
 def _live(records: dict[str, Any], by_number: dict[int, Any]) -> dict[int, dict[str, Any]]:
@@ -111,6 +141,7 @@ def collect(store: ClaimStore, config: dict[str, Any], snapshot: dict[str, Any],
             fresh = read_pull(pull["number"]) if read_pull else pull
             pulls[pulls.index(pull)] = {**pull, **fresh}
             results[number] = {"pull": pull["number"]}
+            check_pull(fresh, REVIEW_FACTS)
             answer = reviews.review(
                 store, _twice(snapshot, read_queue), _twice(fresh, read_pull and partial(read_pull, pull["number"])),
                 config, number, now=lambda: now, config_path=config_path, config_commit=config_commit)
@@ -159,6 +190,8 @@ def _pull_state(pull: dict[str, Any], config: dict[str, Any]) -> tuple[list[Text
             waits.append(["it cannot merge" if state == "DIRTY" else "draft"])
     elif state not in ("CLEAN", "HAS_HOOKS", "UNSTABLE"):
         waits.append(["the merge state is not known"])
+    if not pull.get("state"):
+        waits.append(["the state is not known"])
     if pull["isDraft"]:
         waits.insert(0, ["draft"])
     if pull["baseBranch"] != config["base"]:
@@ -286,10 +319,10 @@ def build(snapshot: dict[str, Any], config: dict[str, Any], records: dict[str, A
           results: dict[int, dict[str, Any]], *, now: datetime, capabilities: Any = (), connected: bool = True,
           unreadable: str | None = None, notices: Any = ()) -> dict[str, Any]:
     """Turn the facts into the sections of the board. This function reads and writes nothing."""
-    snapshot = _with_open_pulls(snapshot)
+    snapshot = _with_pulls(snapshot)
     by_number, _ = queue.index_issues(snapshot)
     decision = queue.decide(snapshot, config, records or {}, capabilities, now)
-    live, pulls = _live(records or {}, by_number), snapshot.get("pulls", [])
+    live, pulls = _live(records or {}, by_number), snapshot["pulls"]
     told = [list(n) for n in notices]
     if not connected:
         told.append(["This repository is not connected to sim-factory. The board uses the default labels, and it has "
@@ -332,6 +365,11 @@ def build(snapshot: dict[str, Any], config: dict[str, Any], records: dict[str, A
         if records is None:
             waits.append(["claims are not known"])
             only_review = False
+        elif connected and owner is None:
+            ended = _ended_claim(pull, records, config)
+            if ended is not None:
+                waits.append(["its claim on ", Link("issue", ended), " ended"])
+                only_review = False
         submitted = owner is not None and live[owner]["state"] == "in_review"
         ready = not faults and not waits
         if owner is not None:

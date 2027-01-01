@@ -202,6 +202,8 @@ def cmd_board(ctx: Context) -> int:
     args, snapshot = ctx.args, ctx.read_queue()
     if not ctx.queue:
         snapshot.update(milestones=ctx.reader.read_milestones(), pulls=ctx.reader.read_open_pulls())
+    for pull in snapshot.get("pulls", []):
+        board.check_pull(pull)
     common = {"now": ctx.now(), "capabilities": args.capability}
     if ctx.connected:
         notices = []

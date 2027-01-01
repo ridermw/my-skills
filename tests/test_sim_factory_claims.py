@@ -72,10 +72,11 @@ class ClaimTests(ClaimFixture):
     def test_incomplete_claim_is_a_damaged_record(self):
         held = self.claim()
         bad = [{"issue": 4}, {**held, "state": "unknown"}, {**held, "expiresAt": "soon"},
-               {**held, "expiresAt": "2030-01-01T00:00:00"}, {**held, "paths": "src/"}, {**held, "head": 7}]
+               {**held, "expiresAt": "2030-01-01T00:00:00"}, {**held, "paths": "src/"}, {**held, "head": 7},
+               {**held, "previous": "sim-factory/issue-4-1"}]
         bad += [{key: value for key, value in held.items() if key != name}
                 for name in ("state", "owner", "token", "revision", "branch", "head", "paths", "workers", "accounts",
-                             "checkpoint", "expiresAt")]
+                             "checkpoint", "expiresAt", "previous")]
         for record in bad:
             with self.subTest(record=record):
                 good = self.write_record(4, record)

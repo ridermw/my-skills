@@ -63,7 +63,7 @@ def _check_claim(key: str, claim: dict[str, Any]) -> None:
              and all(isinstance(claim[name], str) for name in texts)
              and all(isinstance(claim[name], list) and all(isinstance(v, str) for v in claim[name]) for name in lists)
              and isinstance(claim["head"], (str, type(None)))
-             and isinstance(claim["checkpoint"], (dict, type(None))))
+             and all(isinstance(claim[name], (dict, type(None))) for name in ("checkpoint", "previous")))
     if not valid:
         raise ValueError("a field has an incorrect value")
     parse_time(claim["expiresAt"])

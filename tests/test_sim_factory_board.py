@@ -145,7 +145,7 @@ class NeedsYouTests(unittest.TestCase):
             self.assertIn("merge", self.needs(snapshot(pulls=[pull(8, mergeState=state)])), state)
 
     def test_file_without_a_fact_is_not_ready_and_not_an_error(self):
-        for name in ("changesRequested", "mergeState", "reviewDecision", "title"):
+        for name in ("changesRequested", "mergeState", "reviewDecision", "state", "title"):
             value = pull(8)
             del value[name]
             found = self.needs(snapshot(pulls=[value]))
@@ -183,6 +183,31 @@ class NeedsYouTests(unittest.TestCase):
             self.assertEqual(texts(result["needs"]["merge"]), {9: "All sim-factory checks passed"})
             self.assertEqual({p["link"].number: p["tone"] for p in card(result, 4)["pulls"]}, {8: "bad", 9: "good"})
             self.assertEqual(result["otherPulls"], [])
+
+    def test_pull_request_of_a_claim_that_ended_is_not_ready(self):
+        """`review` refuses this work, because its issue is closed or no worker holds it."""
+        open_issue, closed = issue(4), issue(4, state="CLOSED", stateReason="NOT_PLANNED")
+        for item, held, branch in ((closed, claim(4), "work-4"), (closed, claim(4, state="in_review"), "work-4"),
+                                   (open_issue, claim(4, state="released"), "work-4"),
+                                   (open_issue, claim(4), "sim-factory/issue-4-1"),  # The branch of an older claim.
+                                   (open_issue, claim(4, previous={"branch": "old/issue-4-1"}), "old/issue-4-1")):
+            for review in (None, "REVIEW_REQUIRED"):
+                result = facts(snapshot(item, pulls=[pull(8, headBranch=branch, reviewDecision=review)]), claims=[held])
+                self.assertEqual((result["needs"]["merge"], result["needs"]["gate"]), ([], []))
+                self.assertIn("its claim on #4 ended", board.plain(result["otherPulls"][0]["text"]))
+        self.assertIn("merge", self.needs(snapshot(closed, pulls=[pull(8, headBranch="work-4", crossRepo=True)]),
+                                          claims=[claim(4)]))
+
+    def test_pull_request_that_is_not_open_is_only_history(self):
+        for state, chosen in (("CLOSED", 4), ("MERGED", None)):
+            result = facts(snapshot(issue(4), pulls=[pull(8, state=state, closes=[4])]))
+            self.assertEqual((result["needs"]["merge"], result["otherPulls"]), ([], []))
+            self.assertEqual(result["next"] and result["next"]["link"].number, chosen)
+
+    def test_merged_fork_with_the_branch_name_of_a_claim_does_not_end_the_claim(self):
+        result = facts(snapshot(issue(4), issue(5, paths=["src/m4/"]), pulls=[
+            pull(8, state="MERGED", closes=[4], headBranch="work-4", crossRepo=True)]), claims=[claim(4)])
+        self.assertEqual((column(result, 4), result["next"]), ("progress", None))
 
     def test_gate_of_an_issue_without_a_status_is_not_a_request(self):
         snap = snapshot(issue(4, approved=False, labels=["requires:human"]))
@@ -562,6 +587,18 @@ class CommandTests(ClaimFixture):
             else:
                 self.assertEqual(args[args.index("--method") + 1], "GET")
 
+    def test_queue_file_without_a_necessary_fact_is_a_clear_error(self):
+        config = self.write_json("config.json", CONFIG)
+        for name in ("headBranch", "crossRepo", "closes", "checks"):
+            value = pull(8)
+            del value[name]
+            path = self.write_json("queue.json", snapshot(issue(4), pulls=[value]))
+            self.assertIn(f"#8 has no {name}", self.cli("--config", config, "board", "--queue", path, code=1))
+        closed = {**pull(8, state="CLOSED"), "checks": None}
+        del closed["checks"], closed["mergeable"]
+        path = self.write_json("queue.json", snapshot(issue(4), pulls=[closed]))
+        self.cli("--config", config, "board", "--queue", path)
+
     def test_local_remote_without_a_config_is_a_clear_error(self):
         code, _, errors = self.run_board(url=str(self.remote))
         self.assertEqual(code, 1)
@@ -633,6 +670,11 @@ class ClaimedWorkTests(ReviewFixture):
             result = board.collect(self.store(), self.config, listed, now=NOW, read_queue=lambda: self.snap,
                                    read_pull=lambda number: {**moved, "checks": "SUCCESS"})
         self.assertEqual(texts(result["problems"]), {good["number"]: "it could not be checked: no answer"})
+
+    def test_file_without_the_reviews_does_not_stop_the_board(self):
+        held, good = self.ready()
+        del good["reviews"]
+        self.assertIn("has no reviews", texts(self.board(good)["problems"])[good["number"]])
 
     def test_damaged_claim_record_does_not_hide_the_rest(self):
         self.work()
