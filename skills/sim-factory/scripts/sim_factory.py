@@ -66,7 +66,7 @@ class Context:
 
     @property
     def store(self) -> claims.ClaimStore:
-        return claims.ClaimStore(self.repo, self.config["remote"], self.config["claimRef"])
+        return claims.ClaimStore(self.repo, self.config["remote"], self.config["claimRef"], self.confirm_config)
 
     def use_base_config(self) -> str:
         """Use the config on the base branch. A work branch can have an old copy, or a copy that it changed."""
@@ -91,7 +91,7 @@ class Context:
         return f"{CONFIG_NAME} on {base['ref']}"
 
     def check_claim_ref(self, base: str) -> None:
-        """Refuse a second claim record. A new claimRef is valid only after a person moved the old record."""
+        """Refuse a second claim record. claimRef cannot change after its first use."""
         if git.git(self.repo, "rev-parse", "--is-shallow-repository") == "true":
             raise FactoryError("This clone is shallow, so earlier values of claimRef are not visible. "
                                "Run: git fetch --unshallow")
@@ -102,8 +102,14 @@ class Context:
                 earlier.add(check_config(json.loads(result.stdout))["claimRef"])
         for ref in sorted(earlier - {current}):
             if git.remote_tip(self.repo, self.config["remote"], ref):
-                raise FactoryError(f"claimRef changed to {current}, but {ref} still has claims. Move that record "
-                                   "before more work. See \"Change the claim ref\" in reference.md")
+                raise FactoryError(f"claimRef changed to {current}, but {ref} is in use. Restore {ref} in the config "
+                                   f"on {self.config['base']}. Two records would permit two claims for the same work")
+
+    def confirm_config(self) -> None:
+        """Check before the first record is created, because the base config can name another ref since the start."""
+        base = git.remote_tip(self.repo, self.config["remote"], receipts.heads(self.config["base"]))
+        if self.config_commit and base != self.config_commit:
+            raise claims.Refused("base_moved", f"{self.config['base']} changed during this command. Run it again.")
 
     def read_queue(self) -> dict[str, Any]:
         value = load_json(Path(self.queue)) if self.queue else self.reader.read_queue()

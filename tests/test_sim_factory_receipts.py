@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
+import io
 import json
 from pathlib import Path
 import unittest
+from unittest import mock
 
 from helpers.sim_factory_fixture import CONFIG, NOW, issue, later
 from test_sim_factory_claims import ClaimFixture
@@ -14,6 +17,7 @@ from test_sim_factory_claims import ClaimFixture
 import factory_claims as claims
 import factory_queue as queue
 import factory_receipt as receipts
+import sim_factory
 
 
 class ReceiptFixture(ClaimFixture):
@@ -209,28 +213,45 @@ class BaseConfigTests(ReceiptFixture):
         self.refused("base_moved", self.receipt, held, config_commit="0" * 40)
         self.receipt(held, config_commit=self.remote_tip("refs/heads/main"))
 
-    def test_new_claim_ref_waits_until_the_old_record_is_moved(self):
-        """Two records at the same time would permit two claims for the same paths."""
-        source, old, new = self.write_json("queue.json", self.snap), self.config["claimRef"], "refs/team/claims"
+    def use_base_config(self, **changes):
         local = self.one / ".sim-factory/config.json"
-        local.parent.mkdir()
+        local.parent.mkdir(exist_ok=True)
         local.write_text(json.dumps(CONFIG))
-        self.move_base({".sim-factory/config.json": json.dumps(CONFIG)})
+        self.move_base({".sim-factory/config.json": json.dumps({**CONFIG, **changes})})
+        return self.write_json("queue.json", self.snap)
+
+    def test_claim_ref_cannot_change_after_its_first_use(self):
+        """Two records at the same time would permit two claims for the same paths."""
+        source, old, new = self.use_base_config(), self.config["claimRef"], "refs/team/claims"
         held = self.cli("claim", 4, "--owner", "a", "--queue", source, "--apply")["claim"]
-        self.move_base({".sim-factory/config.json": json.dumps({**CONFIG, "claimRef": new})})
+        self.use_base_config(claimRef=new)
         for command in (("claim", 6, "--owner", "b", "--queue", source, "--apply"), ("status",),
                         ("release", 4, "--owner", "a", "--token", held["token"], "--outcome", "abandon", "--apply")):
-            error = self.cli(*command, code=1)
-            self.assertIn(old, error)
+            self.assertIn(f"Restore {old}", self.cli(*command, code=1))
         self.assertIsNone(self.remote_tip(new))
-        tip = self.remote_tip(old)
-        self.git(self.one, "fetch", "-q", "origin", old)
-        move = ("push", "-q", "--atomic", f"--force-with-lease={new}:", "origin", f"{tip}:{new}", f":{old}")
-        self.git(self.one, *move[:3], f"--force-with-lease={old}:{'0' * 39}1", *move[3:], check=False)
-        self.assertEqual((self.remote_tip(old), self.remote_tip(new)), (tip, None))  # The old record changed.
-        self.git(self.one, *move[:3], f"--force-with-lease={old}:{tip}", *move[3:])
+        self.use_base_config()
         self.assertEqual(self.cli("status")["claims"]["4"]["token"], held["token"])
-        self.assertEqual(self.cli("claim", 6, "--owner", "b", "--queue", source, code=3)["refused"], "path_conflict")
+
+    def test_claim_ref_can_change_before_its_first_use(self):
+        """A server can refuse the default ref, so a team must be able to select another one at the start."""
+        self.use_base_config()
+        source = self.use_base_config(claimRef="refs/heads/coordination/claims")
+        self.cli("claim", 4, "--owner", "a", "--queue", source, "--apply")
+        self.assertIsNotNone(self.remote_tip("refs/heads/coordination/claims"))
+
+    def test_running_command_does_not_start_a_record_with_an_old_config(self):
+        source, test, real = self.use_base_config(), self, claims.ClaimStore._commit
+
+        def change_config_first(store, *args):
+            test.use_base_config(claimRef="refs/team/claims")
+            return real(store, *args)
+        output = io.StringIO()
+        with mock.patch.object(claims.ClaimStore, "_commit", change_config_first), \
+                contextlib.redirect_stdout(output):
+            code = sim_factory.main(["--repo-dir", str(self.one), "claim", "4", "--owner", "a", "--queue", str(source),
+                                     "--apply"], clock=lambda: NOW)
+        self.assertEqual((code, json.loads(output.getvalue())["refused"]), (3, "base_moved"))
+        self.assertIsNone(self.remote_tip(self.config["claimRef"]))
 
     def test_shallow_clone_cannot_prove_that_the_claim_ref_is_stable(self):
         self.move_base({".sim-factory/config.json": json.dumps(CONFIG)})

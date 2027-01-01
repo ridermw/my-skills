@@ -128,6 +128,13 @@ class RaceTests(ClaimFixture):
             self.snap["issues"][0]["body"] += "\nMore scope."
         self.refused("revision_changed", self.claim, store=self.racing_store(intruder))
 
+    def test_record_that_is_deleted_during_a_command_is_not_created_again(self):
+        self.claim(5)
+        store = self.racing_store(lambda: self.git(self.remote, "update-ref", "-d", self.config["claimRef"]))
+        with self.assertRaisesRegex(queue.FactoryError, "deleted"):
+            self.claim(4, store=store)
+        self.assertIsNone(self.remote_tip(self.config["claimRef"]))
+
     def test_rejected_push_that_is_not_a_race_is_an_error(self):
         hook = self.remote / "hooks" / "pre-receive"
         hook.parent.mkdir(exist_ok=True)

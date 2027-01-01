@@ -53,8 +53,8 @@ class Change(NamedTuple):
 
 
 class ClaimStore:
-    def __init__(self, repo: Path, remote: str, ref: str):
-        self.repo, self.remote, self.ref = Path(repo), remote, ref
+    def __init__(self, repo: Path, remote: str, ref: str, before_create: Callable[[], None] | None = None):
+        self.repo, self.remote, self.ref, self.before_create = Path(repo), remote, ref, before_create
 
     def read(self) -> Ledger:
         if remote_tip(self.repo, self.remote, self.ref) is None:
@@ -103,12 +103,18 @@ class ClaimStore:
 
     def update(self, decide: Callable[[Ledger, dict[str, Any]], Change]) -> Any:
         """Apply `decide` to the newest state. Run it again after each lost race."""
-        unchanged = 0
+        unchanged, exists = 0, False
         for attempt in range(MAX_ATTEMPTS):
             ledger = self.read()
+            if exists and ledger.oid is None:
+                raise FactoryError(f"{self.ref} was deleted during this command. Restore the ref on the server, "
+                                   "because a new record would forget all claims.")
+            exists = ledger.oid is not None
             data = copy.deepcopy(ledger.data)
             change = decide(ledger, data)
             new = self._commit(ledger, data, change)
+            if not exists and self.before_create:
+                self.before_create()
             if change.still_valid:
                 change.still_valid()
             pushed, detail = self.push(ledger.oid, new, change.branch)

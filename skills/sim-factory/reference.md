@@ -108,19 +108,12 @@ The store is one Git ref in the project repository. Each change is a commit that
 
 Clocks affect only the time of a take-over. They do not affect exclusivity.
 
-### Change the claim ref
+### The claim ref is permanent
 
-All workers must use one record. If `claimRef` changes on the base branch while the old ref exists, each command
-stops. Move the record in one atomic push. Claims, receipts and tokens stay valid:
+All workers must use one record. You can change `claimRef` only before the first claim, for example if the server
+refuses the default ref. After that, each command stops until you restore the old value. Do not delete the ref.
 
-```bash
-git ls-remote origin OLD-REF          # Copy the commit ID as TIP.
-git fetch origin OLD-REF
-git push --atomic --force-with-lease=OLD-REF:TIP --force-with-lease=NEW-REF: origin TIP:NEW-REF :OLD-REF
-```
-
-If a worker changed the old ref in the meantime, the server rejects the push and nothing changes. Start again. The
-tool needs the history of the config file for this check, so it does not work in a shallow clone.
+The tool reads the history of the config file for this check, so it does not work in a shallow clone.
 
 ## Receipt validity
 
