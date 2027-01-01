@@ -270,7 +270,7 @@ def _merged_after_approval(issue: dict[str, Any], config: dict[str, Any]) -> int
 
 def is_finished(claim: dict[str, Any], issue: dict[str, Any] | None) -> bool:
     """Tell if a claim no longer reserves anything, because its work merged or its issue closed."""
-    return claim["state"] == "released" or (issue is not None and (
+    return claim["state"] == "released" or (issue is not None and not issue.get("conflict") and (
         issue["state"] != "OPEN" or any(p["state"] == "MERGED" and p.get("head") == claim.get("branch")
                                         for p in issue["pullRequests"])))
 
@@ -308,6 +308,8 @@ def _dependency_problem(number: int | str, by_number: dict[int, Any], config: di
     if target is None:
         name = f"#{number}" if isinstance(number, int) else number
         return reason("dependency_unknown", f"{name} is not in the snapshot")
+    if target.get("conflict"):
+        return reason("dependency_unknown", f"the snapshot has two versions of #{number}")
     if target["state"] == "OPEN":
         return reason("dependency_open", f"#{number} is open")
     if config["dependencyRule"] == "completed":
@@ -360,6 +362,8 @@ def index_issues(snapshot: dict[str, Any]) -> tuple[dict[int, Any], set[int]]:
     for item in snapshot["issues"]:
         if by_number.setdefault(item["number"], item) != item:
             conflicts.add(item["number"])
+    for number in conflicts:
+        by_number[number] = {**by_number[number], "conflict": True}
     return by_number, conflicts
 
 

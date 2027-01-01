@@ -269,8 +269,9 @@ def record(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], config: 
     }
 
     def decide(ledger: Ledger, data: dict[str, Any]) -> Change:
+        snapshot = read_queue()  # This can be slow, so check the time after it.
         current = claims.authorize(data, number, owner, token, now())
-        claims.check_scope(read_queue(), config, current)
+        claims.check_scope(snapshot, config, current)
         if current["head"] != head:
             raise Refused("wrong_commit", "the work commit changed during the checks. Run them again.")
         text = json.dumps(receipt, indent=2, sort_keys=True) + "\n"

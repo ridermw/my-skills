@@ -130,6 +130,15 @@ class DependencyTests(unittest.TestCase):
         result = decide(snapshot(issue(2, approved=False), issue(4, blockedBy=[2])))
         self.assertEqual(codes(result, 4), ["dependency_open"])
 
+    def test_prerequisite_with_two_versions_is_refused_in_either_order(self):
+        for versions in ((merged(2), issue(2)), (issue(2), merged(2))):
+            result = decide(snapshot(*versions, issue(4, depends=[2], priority="P0")))
+            self.assertEqual(codes(result, 4), ["dependency_unknown"])
+
+    def test_issue_with_two_versions_does_not_free_its_paths(self):
+        snap = snapshot(merged(1), issue(1), issue(4, paths=["src/m1/a.ts"]))
+        self.assertEqual(codes(decide(snap, claims=[claim(1)]), 4), ["path_conflict"])
+
     def test_prerequisite_outside_the_snapshot_is_refused(self):
         self.assertEqual(codes(decide(snapshot(issue(4, depends=[77]))), 4), ["dependency_unknown"])
 

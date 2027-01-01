@@ -125,6 +125,20 @@ class RecordTests(ReceiptFixture):
             "git", "-C", str(self.remote), "update-ref", "-d", self.config["claimRef"]]}
         self.refused("claim_lost", self.receipt, held)
 
+    def test_claim_that_expires_during_the_last_queue_read_cannot_record(self):
+        held, clock = self.work(), [NOW]
+        reads = []
+
+        def slow_queue():
+            reads.append(1)
+            if len(reads) > 1:
+                clock[0] = later(hours=1, seconds=10)
+            return self.snap
+        with self.assertRaises(claims.Refused) as caught:
+            receipts.record(self.store(), slow_queue, self.config, 4, owner=held["owner"], token=held["token"],
+                            now=lambda: clock[0])
+        self.assertEqual(caught.exception.code, "claim_expired")
+
     def test_one_command_of_any_kind_is_a_complete_evaluator(self):
         self.config.update(requiredKinds=[], checks=[
             {"name": "docs", "kind": "links", "command": ["git", "rev-parse", "HEAD"]}])

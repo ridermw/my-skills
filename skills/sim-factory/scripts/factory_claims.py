@@ -245,9 +245,10 @@ def checkpoint(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], conf
     new_head = commit_id(store.repo, commit) if commit else None
 
     def decide(ledger: Ledger, data: dict[str, Any]) -> Change:
+        snapshot = read_queue()  # This can be slow, so check the time after it.
         time_now = now()
         held = authorize(data, number, owner, token, time_now)
-        check_scope(read_queue(), config, held)
+        check_scope(snapshot, config, held)
         branch = None
         if new_head and new_head != held["head"]:
             if held["head"]:

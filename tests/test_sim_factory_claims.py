@@ -168,6 +168,15 @@ class FenceTests(ClaimFixture):
         self.refused("claim_expired", self.checkpoint, held, commit=commit, now=later(hours=1))
         self.assertIsNone(self.remote_tip("refs/heads/" + held["branch"]))
 
+    def test_claim_that_expires_during_the_queue_read_cannot_write(self):
+        held, clock = self.claim(), [later(minutes=59)]
+
+        def slow_queue():
+            clock[0] = later(minutes=61)
+            return self.snap
+        self.refused("claim_expired", claims.checkpoint, self.store(), slow_queue, self.config, 4,
+                     owner=held["owner"], token=held["token"], now=lambda: clock[0], note="late")
+
     def test_replaced_worker_cannot_write_or_release(self):
         old = self.claim()
         self.claim(repo=self.two, owner="worker-b", take_over=old["token"], now=later(hours=2))
