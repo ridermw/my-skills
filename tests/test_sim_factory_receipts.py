@@ -160,6 +160,15 @@ class BaseConfigTests(ReceiptFixture):
         self.move_base({".sim-factory/config.json": json.dumps(CONFIG)})
         self.assertEqual(len(self.cli(*plan)["plan"]["checks"]), 3)
 
+    def test_each_worker_keeps_its_own_account(self):
+        """The account check uses the local value, so the claim must record the same value."""
+        source = self.write_json("queue.json", self.snap)
+        self.move_base({".sim-factory/config.json": json.dumps(CONFIG)})
+        local = self.one / ".sim-factory/config.json"
+        local.parent.mkdir()
+        local.write_text(json.dumps({**CONFIG, "account": "second-bot"}))
+        self.assertEqual(self.cli("claim", 4, "--owner", "a", "--queue", source)["claim"]["accounts"], ["second-bot"])
+
     def test_receipt_with_a_config_from_an_older_base_is_refused(self):
         held = self.work()
         self.refused("base_moved", self.receipt, held, config_commit="0" * 40)

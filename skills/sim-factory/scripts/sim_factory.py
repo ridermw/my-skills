@@ -78,7 +78,8 @@ class Context:
             if found[field] != self.config[field]:
                 raise FactoryError(f"{field} is {self.config[field]!r} in the local config, but {found[field]!r} on "
                                    f"branch {base['ref']}. Correct the local file")
-        self.config, self.config_commit = {**found, "remote": self.config["remote"]}, base["commit"]
+        own = {name: self.config[name] for name in ("account", "remote")}  # These can differ for each worker.
+        self.config, self.config_commit = {**found, **own}, base["commit"]
         self.reader = github.GitHub(self.config)
         return f"{CONFIG_NAME} on {base['ref']}"
 
@@ -144,7 +145,8 @@ def cmd_receipt(ctx: Context) -> int:
         raise FactoryError("Give --cost and --cost-unit together, or give neither if the cost is not known")
     cost = None if args.cost is None else {"amount": args.cost, "unit": args.cost_unit}
     result = receipts.record(ctx.store, ctx.read_queue, ctx.config, args.issue, owner=args.owner, token=args.token,
-                             now=ctx.now, base=args.base, combine_with=args.combine_with, cost=cost, config_commit=ctx.config_commit,
+                             now=ctx.now, base=args.base, combine_with=args.combine_with, cost=cost,
+                             config_commit=ctx.config_commit,
                              apply=args.apply)
     show({"applied": args.apply, **result})
     if not args.apply:

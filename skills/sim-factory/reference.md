@@ -5,7 +5,8 @@
 The file is `.sim-factory/config.json` on the base branch. An unknown field is an error.
 
 Each command reads your local copy to find the base branch, and then uses the copy on that branch. A work branch
-therefore cannot change its own checks. If the base branch has no config, the local copy applies and `doctor` tells
+therefore cannot change its own checks. Only `account` and `remote` come from your local copy, because each worker
+can have its own values. If the base branch has no config, the local copy applies and `doctor` tells
 you. `--config FILE` uses only that file. Use it for tests and demonstrations, and not for real work.
 
 | Field | Default | Meaning |
