@@ -349,17 +349,19 @@ class BaseRulesTests(GitFixture):
         """A receipt is refused if its claim ends during the checks."""
         def check(name, **limit):
             return {"name": name, "kind": "test", "command": ["true"], **limit}
-        base = {"requiredKinds": ["test"]}
         for minutes, checks, good in (
                 (1, [check("a", timeoutSeconds=3000), check("b", timeoutSeconds=390)], False),
                 (57, [check("a", timeoutSeconds=3000), check("b", timeoutSeconds=390)], True),
                 (60, [check("a"), check("b")], False), (61, [check("a"), check("b")], True),
                 (60, [], True)):
             code, output, _ = self.run_main("doctor", {"leaseMinutes": 1440},
-                                            {**base, "leaseMinutes": minutes, "checks": checks}, FakeGh([raw_issue()]))
+                                            {"requiredKinds": [], "leaseMinutes": minutes, "checks": checks},
+                                            FakeGh([raw_issue()]))
             result = json.loads(output)
             states = {c["name"]: c for c in result["checks"]}
-            self.assertEqual(states["lease"]["ok"], good, states["lease"])
+            self.assertTrue(states["config"]["ok"], states["config"])  # Otherwise the local config is tested.
+            self.assertEqual((states["lease"]["ok"], states["checks"]["ok"]), (good, bool(checks)), states)
+            self.assertIn(f"{minutes * 60} s", states["lease"]["detail"])
             self.assertEqual((code, result["ok"]), (0, True) if good and checks else (3, False), result)
             if minutes == 1:
                 self.assertIn("3390 s", states["lease"]["detail"])
