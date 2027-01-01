@@ -33,7 +33,10 @@ REMOVE_FIRST = (
     (re.compile(r"<(code|pre|samp|kbd)\b.*?(</\1\s*>|\Z)", re.S | re.I), CODE),
     (re.compile(r"<!--.*?(-->|\Z)", re.S), ""),
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY.*?(?:-----END[^\n]*|\Z)", re.S), "[secret removed]"),
-    (re.compile(r"(?m)^(?: {4}| {0,3}\t).*\S.*$"), CODE),
+    # Quoted lines are copied material. An indent after any list mark is code.
+    (re.compile(r"(?m)^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)*>.*$"), "[quote removed]"),
+    (re.compile(r"(?m)^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?<=    )\S.*$"), CODE),
+    (re.compile(r"(?m)^(?:[ ]*(?:[-*+]|\d+[.)]))*[ ]*\t.*\S.*$"), CODE),
     # If the end of a secret is not certain, remove the rest of the paragraph or of the text.
     (re.compile(r"[\"']?[\w-]*(?:password|passwd|pwd|secret|token|credential|authorization|"
                 r"(?:api|access|account|private)[ _-]?key|connection[ _-]?string)[\w-]*[\"']?\s*[:=]\s*"

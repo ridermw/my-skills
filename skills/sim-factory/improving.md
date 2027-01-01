@@ -111,14 +111,15 @@ Feedback is off by default, and the tool never sends it automatically. To permit
 
 1. Write a draft. The tool removes code, links, paths, IDs and the names in your config. It adds only counts
    from the local history. Write your text before any code block, because the tool removes everything after the
-   first fence mark:
+   first fence mark. It also removes quoted lines:
 
    ```bash
    factory feedback --severity 'Wrong result' --what 'Select skipped an approved issue' \
      --expected 'Select shows the issue' --steps 'Approve one issue, then run select'
    ```
 
-2. **Show the complete text to the user.** The tool can miss a private word, and the issue will be public.
+2. **Show the complete text to the user.** The filters find known patterns only. They cannot find code that
+   looks like a normal sentence or a private word that is not in your config, and the issue will be public.
    Agents must not confirm the text for the user.
 3. After the user confirms, use the command that the draft shows. It sends that text one time and changes only the
    check box, to show that a person read it. If the draft changed, the tool refuses it.

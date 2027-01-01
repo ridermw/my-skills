@@ -320,6 +320,14 @@ class ImproveTests(ReceiptFixture):
         self.checkpoint(self.held, commit=self.commit(self.one, {names[1]: "A file\n"}, "No links"))
         self.assertEqual(self.round(apply=False)["plan"]["protected"], names)
 
+    def test_round_with_a_config_from_an_older_base_is_refused_before_it_starts(self):
+        """The new base can have other approvers, so the old config cannot authorize the round."""
+        self.change(self.good)
+        with mock.patch.object(improve, "_benchmark", side_effect=AssertionError("must not run")):
+            self.refused("base_moved", self.round, config_commit="0" * 40)
+        self.assertIsNone(self.store().read_file(self.store().read(), "improve/issue-4.json"))
+        self.round(apply=False, config_commit=self.remote_tip("refs/heads/main"))
+
     def test_text_outside_the_tool_code_needs_no_special_approval(self):
         self.change("New text.\n", self.one / "skills/sim-factory/SKILL.md")
         self.assertEqual(self.round(apply=False)["plan"]["protected"], [])
@@ -523,6 +531,8 @@ class FeedbackTests(GitFixture):
         for code in (f"{tick * 2}HIDDEN {tick} 1{tick * 2}", f"{tick}first\nHIDDEN{tick}", f"{tick}no end HIDDEN",
                      f"{tick * 2}wrong end HIDDEN{tick}", f"{tick * 3}\nx\n{tick * 4}\nHIDDEN\n{tick * 3}",
                      "\n~~~\nprint('~~~')\nHIDDEN\n~~~\n", f"\n~~~\n{tick * 3}\n\nHIDDEN", "~~~ a\n~~~~\nHIDDEN",
+                     "\n>     HIDDEN()", "\n> > \tHIDDEN", "\n>HIDDEN", "\n  > HIDDEN", "\n-     HIDDEN",
+                     "\n1.     HIDDEN", "\n- >  HIDDEN",
                      "<code>HIDDEN</code>", "<PRE class='x'>\n\nHIDDEN", "\n\n \tHIDDEN = 1\n"):
             result = self.draft(what=f"It failed. {code}")["text"]
             self.assertNotIn("HIDDEN", result, code)

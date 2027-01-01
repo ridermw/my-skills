@@ -247,7 +247,8 @@ def cmd_improve(ctx: Context) -> int:
     args = ctx.args
     result = improve.run_round(
         ctx.store, ctx.read_queue, ctx.config, args.issue, owner=args.owner, token=args.token, idea=args.idea,
-        hypothesis=args.hypothesis, target=args.target, now=ctx.now, apply=args.apply)
+        hypothesis=args.hypothesis, target=args.target, now=ctx.now, config_commit=ctx.config_commit,
+        apply=args.apply)
     show({"applied": args.apply, **result})
     return EXIT_OK if "plan" in result or result["round"]["verdict"] == "improved" else EXIT_REFUSED
 

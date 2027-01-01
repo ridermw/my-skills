@@ -119,7 +119,7 @@ def _benchmark(base: Path, candidate: Path, target: str, seed: int) -> dict[str,
 
 def run_round(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], config: dict[str, Any], number: int, *,
               owner: str, token: str, idea: str, hypothesis: str, target: str, now: Callable[[], datetime],
-              tool: str = TOOL, apply: bool = True) -> dict[str, Any]:
+              tool: str = TOOL, config_commit: str | None = None, apply: bool = True) -> dict[str, Any]:
     """Measure the recorded work after a merge with the current base.
 
     The round limit belongs to one approved issue revision. A round is recorded before the measurement,
@@ -150,6 +150,8 @@ def run_round(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], confi
     receipts.ensure_commit(store, held["branch"], held["head"])
     tip = receipts.base_tip(store, config["base"])
     base = tip["commit"]
+    if config_commit and base != config_commit:
+        raise Refused("base_moved", f"{config['base']} changed after the config was read. Run improve again.")
 
     def combine() -> tuple[str, list[str]]:
         combined = receipts.combine(store.repo, held["head"], [tip])
