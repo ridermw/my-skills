@@ -57,10 +57,15 @@ class Context:
         needs_github = hasattr(args, "queue") and not self.queue
         if args.cmd != "doctor" and (needs_github or (writes and not local)):
             github.check_remote(self.repo, self.config)
-            self.reader.check_account(self.now())
-        if args.cmd != "doctor":
+            skew = self.reader.check_account(self.now())["skew"]
             self.use_base_config()
-        self.store = claims.ClaimStore(self.repo, self.config["remote"], self.config["claimRef"])
+            self.reader.check_clock(skew)  # The base branch can have a smaller limit.
+        elif args.cmd != "doctor":
+            self.use_base_config()
+
+    @property
+    def store(self) -> claims.ClaimStore:
+        return claims.ClaimStore(self.repo, self.config["remote"], self.config["claimRef"])
 
     def use_base_config(self) -> str:
         """Use the config on the base branch. A work branch can have an old copy, or a copy that it changed."""
@@ -222,9 +227,14 @@ def cmd_doctor(ctx: Context) -> int:
         results.append({"name": name, "ok": True, "detail": value})
         return value
 
-    config = ctx.config
-    check("remote", lambda: github.check_remote(ctx.repo, config) or f"{config['host']}/{config['repo']}")
-    if check("account", lambda: ctx.reader.check_account(ctx.now())["login"]):
+    local = ctx.config
+    check("remote", lambda: github.check_remote(ctx.repo, local) or f"{local['host']}/{local['repo']}")
+    account = {}
+    signed_in = check("account", lambda: account.update(ctx.reader.check_account(ctx.now())) or account["login"])
+    check("config", ctx.use_base_config)  # All later checks use the rules on the base branch.
+    if signed_in:
+        check("clock", lambda: ctx.reader.check_clock(account["skew"]))
+
         def permission() -> str:
             write = ctx.read_queue()["permissions"]["write"]
             if write is not True:
@@ -233,9 +243,8 @@ def cmd_doctor(ctx: Context) -> int:
         check("permission", permission)
         results.append({"name": "actions", "ok": True, "detail": ctx.reader.actions_state() +
                         ". Local receipts do not need Actions."})
-    check("config", ctx.use_base_config)
-    check("claims", lambda: f"{len(ctx.store.read().data['claims'])} claims in {config['claimRef']}")
-    check("checks", lambda: receipts.require_checks(config))
+    check("claims", lambda: f"{len(ctx.store.read().data['claims'])} claims in {ctx.config['claimRef']}")
+    check("checks", lambda: receipts.require_checks(ctx.config))
     show({"ok": all(r["ok"] for r in results), "checks": results})
     return EXIT_OK if all(r["ok"] for r in results) else EXIT_REFUSED
 

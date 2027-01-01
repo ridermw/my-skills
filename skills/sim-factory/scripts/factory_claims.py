@@ -198,10 +198,11 @@ def claim(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], config: d
                 raise Refused("claim_lost", f"token {take_over} is not the current claim of #{number}")
             if queue.is_finished(old, item):
                 raise Refused("already_merged", f"the work of #{number} is merged. Claim it without --take-over.")
-            margin = timedelta(seconds=config["clockSkewSeconds"])
+            # One clock can be slow and the other fast, so the difference can be two times the limit.
+            margin = timedelta(seconds=2 * config["clockSkewSeconds"])
             if old["state"] == "active" and time_now < parse_time(old["expiresAt"]) + margin:
                 raise Refused("claimed", f"{old['owner']} can hold #{number} until {old['expiresAt']} plus "
-                              f"{config['clockSkewSeconds']} seconds")
+                              f"{margin.total_seconds():.0f} seconds")
             claims = {key: value for key, value in claims.items() if key != str(number)}
             item = {**item, "pullRequests": [p for p in item["pullRequests"] if p.get("head") != old["branch"]]}
         problems = queue.stops(snapshot, config) + queue.issue_problems(

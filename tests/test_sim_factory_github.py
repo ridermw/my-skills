@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import unittest
+from unittest import mock
 
 from helpers.sim_factory_fixture import CONFIG, NOW, SCRIPTS, GitFixture, later
 
@@ -258,6 +261,40 @@ class PreflightTests(GitFixture):
         with self.assertRaisesRegex(queue.FactoryError, "GH_TOKEN") as caught:
             self.check(FakeGh(login="wrong-user"))
         self.assertNotIn("synthetic-value", str(caught.exception))
+
+
+class BaseRulesTests(GitFixture):
+    """The checks before the work must use the rules on the base branch and not an old local copy."""
+
+    def run_main(self, command, local, base, fake):
+        folder = self.one / ".sim-factory"
+        folder.mkdir(exist_ok=True)
+        (folder / "config.json").write_text(json.dumps({**CONFIG, **base}))
+        self.git(self.one, "add", "-A")
+        self.git(self.one, "commit", "-q", "--allow-empty", "-m", "Config")
+        self.git(self.one, "push", "-q", "origin", "HEAD:refs/heads/main")
+        (folder / "config.json").write_text(json.dumps({**CONFIG, **local}))
+        real, output, errors = github.GitHub, io.StringIO(), io.StringIO()
+        with mock.patch.object(github, "check_remote", return_value=None), \
+                mock.patch.object(github, "GitHub", lambda config: real(config, fake)), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = sim_factory.main(["--repo-dir", str(self.one), command], clock=lambda: NOW)
+        return code, output.getvalue(), errors.getvalue()
+
+    def test_doctor_tests_the_rules_on_the_base_branch(self):
+        code, output, _ = self.run_main("doctor", {}, {"checks": [], "requiredKinds": [],
+                                                       "claimRef": "refs/team/claims"}, FakeGh([raw_issue()]))
+        states = {c["name"]: c for c in json.loads(output)["checks"]}
+        self.assertEqual((code, states["checks"]["ok"]), (3, False))
+        self.assertIn("refs/team/claims", states["claims"]["detail"])
+
+    def test_clock_limit_comes_from_the_base_branch(self):
+        late = FakeGh([raw_issue()], date=later(minutes=10))
+        code, _, errors = self.run_main("select", {"clockSkewSeconds": 3600}, {"clockSkewSeconds": 120}, late)
+        self.assertEqual(code, 1)
+        self.assertIn("clock", errors)
+        code, output, _ = self.run_main("doctor", {"clockSkewSeconds": 3600}, {"clockSkewSeconds": 120}, late)
+        self.assertFalse({c["name"]: c["ok"] for c in json.loads(output)["checks"]}["clock"])
 
 
 class SetupCommandTests(GitFixture):

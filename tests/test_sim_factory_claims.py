@@ -230,10 +230,11 @@ class ResumeTests(ClaimFixture):
     def test_take_over_needs_expiry_the_clock_margin_and_the_old_token(self):
         old = self.claim()
         swap = {"repo": self.two, "owner": "worker-b"}
-        self.refused("claimed", self.claim, take_over=old["token"], now=later(minutes=61), **swap)
+        # One clock can be two minutes slow and the other two minutes fast.
+        self.refused("claimed", self.claim, take_over=old["token"], now=later(minutes=63, seconds=59), **swap)
         self.refused("stale_owner", self.claim, now=later(hours=2), **swap)
         self.refused("claim_lost", self.claim, take_over="1-000000000000", now=later(hours=2), **swap)
-        self.assertEqual(self.claim(take_over=old["token"], now=later(hours=2), **swap)["token"][:2], "2-")
+        self.assertEqual(self.claim(take_over=old["token"], now=later(minutes=64), **swap)["token"][:2], "2-")
 
     def test_new_worker_continues_from_the_checkpoint_on_another_clone(self):
         old = self.claim()

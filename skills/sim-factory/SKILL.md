@@ -124,7 +124,7 @@ and the checkpoint stay the same.
 2. Ask the owner if the work is active. If the claim expired, continue.
 3. Read the checkpoint. Fetch the branch and examine the last commit.
 4. Run `factory claim 14 --owner worker-b --take-over OLD-TOKEN --apply`. The tool waits for the expiry
-   plus two minutes, in case the clocks differ. The old worker can no longer write.
+   plus four minutes, in case the clocks differ. The old worker can no longer write.
 5. To discard the work, run `release` with `--outcome abandon`. Close its pull request if one is open.
 
 If `branch_moved` appears, a process pushed without the tool. Examine that commit. Do not delete the

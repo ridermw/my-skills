@@ -22,7 +22,7 @@ you. `--config FILE` uses only that file. Use it for tests and demonstrations, a
 | `claimRef` | `refs/sim-factory/claims` | Ref that holds claims, receipts and reviews. It can also be a branch, such as `refs/heads/coordination/claims` |
 | `branchPrefix` | `sim-factory/` | Start of each work branch name |
 | `leaseMinutes` | `60` | Time until a claim expires |
-| `clockSkewSeconds` | `120` | Largest accepted clock difference, and the extra wait before a take-over |
+| `clockSkewSeconds` | `120` | Largest accepted difference from the server clock. A take-over waits two times this value after the expiry |
 | `paused` | `false` | `true` stops new claims |
 | `dependencyRule` | `merged` | `merged`: a pull request merged the prerequisite to `base`. `completed`: the issue is closed as completed |
 | `undeclaredPaths` | `whole-repo` | `refuse` rejects an issue that does not declare paths |

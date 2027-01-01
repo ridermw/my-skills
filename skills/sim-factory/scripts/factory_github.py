@@ -119,7 +119,7 @@ class GitHub:
             raise QueryError(f"Cannot read {self.config['repo']} on {self.config['host']}: {detail[-500:]}", details)
         return answer["data"]["repository"]
 
-    def check_account(self, now: datetime) -> dict[str, str]:
+    def check_account(self, now: datetime) -> dict[str, Any]:
         """Check the login and the clock before any other request."""
         host, wanted = self.config["host"], self.config["account"]
         names = [name for name in TOKEN_NAMES if os.environ.get(name)]
@@ -136,10 +136,14 @@ class GitHub:
             skew = abs((parsedate_to_datetime(date) - now).total_seconds())
         except (TypeError, ValueError) as exc:
             raise FactoryError(f"{host} did not report its time, so the clock could not be checked") from exc
+        self.check_clock(skew)
+        return {"login": login, "skew": skew}
+
+    def check_clock(self, skew: float) -> str:
         if skew > self.config["clockSkewSeconds"]:
-            raise FactoryError(f"The clock of this computer differs from {host} by {skew:.0f} seconds. "
+            raise FactoryError(f"The clock of this computer differs from {self.config['host']} by {skew:.0f} seconds. "
                                "Correct it, because claims expire by time.")
-        return {"login": login}
+        return f"differs by {skew:.0f} seconds"
 
     def actions_state(self) -> str:
         """Read if Actions is on. Only an administrator can see this, so it is information and not a check."""
