@@ -11,7 +11,7 @@ from typing import Any, NamedTuple
 
 from factory_claims import LEDGER_FILE, ClaimStore
 from factory_git import git
-from factory_queue import format_time, index_issues, is_finished, parse_time
+from factory_queue import format_time, index_issues, is_finished, is_local, parse_time
 
 IDEAS_FILE = "improve/ideas.json"
 MIN_CASES = 2
@@ -147,7 +147,7 @@ def _waiting(episodes: dict[Any, dict[str, Any]], claims: dict[str, Any], snapsh
     for (issue, token), old in episodes.items():
         item, current = by_number.get(issue), claims[str(issue)]
         merged = [p["mergedAt"] for p in (item or {"pullRequests": []})["pullRequests"]
-                  if p.get("head") == old["branch"] and p.get("mergedAt")]
+                  if is_local(p) and p.get("head") == old["branch"] and p.get("mergedAt")]
         waits = (item and current["token"] == token and current["state"] == "in_review"
                  and not is_finished(current, item))
         if (merged or waits) and _is_long(old["releasedAt"], parse_time(merged[0]) if merged else now):
