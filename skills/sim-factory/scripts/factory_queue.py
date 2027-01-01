@@ -268,10 +268,15 @@ def _merged_after_approval(issue: dict[str, Any], config: dict[str, Any]) -> int
     return None
 
 
+def is_local(pull: dict[str, Any]) -> bool:
+    """The reader marks the base of a pull request in another repository as OWNER/NAME:BRANCH."""
+    return ":" not in pull["base"]
+
+
 def is_finished(claim: dict[str, Any], issue: dict[str, Any] | None) -> bool:
     """Tell if a claim no longer reserves anything, because its work merged or its issue closed."""
     return claim["state"] == "released" or (issue is not None and not issue.get("conflict") and (
-        issue["state"] != "OPEN" or any(p["state"] == "MERGED" and p.get("head") == claim.get("branch")
+        issue["state"] != "OPEN" or any(p["state"] == "MERGED" and is_local(p) and p.get("head") == claim.get("branch")
                                         for p in issue["pullRequests"])))
 
 

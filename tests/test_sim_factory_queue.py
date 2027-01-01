@@ -135,6 +135,14 @@ class DependencyTests(unittest.TestCase):
             result = decide(snapshot(*versions, issue(4, depends=[2], priority="P0")))
             self.assertEqual(codes(result, 4), ["dependency_unknown"])
 
+    def test_pull_request_of_another_repo_does_not_end_a_local_claim(self):
+        """Another repository can use the same branch name."""
+        foreign = issue(1, pullRequests=[{"number": 8, "state": "MERGED", "base": "other/repo:main", "head": "work",
+                                          "mergedAt": "2029-12-31T11:00:00Z"}])
+        held = claim(1, branch="work")
+        result = decide(snapshot(foreign, issue(4, paths=["src/m1/a.ts"])), claims=[held])
+        self.assertEqual((codes(result, 1), codes(result, 4)), (["claimed"], ["path_conflict"]))
+
     def test_issue_with_two_versions_does_not_free_its_paths(self):
         snap = snapshot(merged(1), issue(1), issue(4, paths=["src/m1/a.ts"]))
         self.assertEqual(codes(decide(snap, claims=[claim(1)]), 4), ["path_conflict"])
