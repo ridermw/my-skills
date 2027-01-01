@@ -47,6 +47,8 @@ def _github_review_problems(pull: dict[str, Any], held: dict[str, Any], required
         if entry["author"] and entry["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
             newest[entry["author"].casefold()] = entry
     against = [e["author"] for e in newest.values() if e["state"] == "CHANGES_REQUESTED"]
+    # A deleted account has no name. Its request stays valid until a person dismisses it.
+    against += ["a deleted account" for e in pull["reviews"] if not e["author"] and e["state"] == "CHANGES_REQUESTED"]
     if against:
         return [reason("changes_requested", f"{', '.join(against)} requested changes on GitHub")]
     # The account that opens a pull request can be different from the account that did the work.

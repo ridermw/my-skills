@@ -234,6 +234,17 @@ class GitHubReviewSourceTests(ReviewFixture):
             opinion = [{"author": author, "state": "APPROVED", "commit": held["head"]}]
             self.assertEqual(self.blockers(held, self.pull(held, author="maintainer", reviews=opinion)), expected, author)
 
+    def test_change_request_of_a_deleted_account_stays_a_blocker(self):
+        self.config["reviewSource"] = "github"
+        held = self.work()
+        self.receipt(held)
+        self.release(held, "review")
+        opinions = [{"author": None, "state": "CHANGES_REQUESTED", "commit": held["head"]},
+                    {"author": "peer", "state": "APPROVED", "commit": held["head"]}]
+        self.assertEqual(self.blockers(held, self.pull(held, reviews=opinions)), ["changes_requested"])
+        opinions[0]["state"] = "DISMISSED"
+        self.assertEqual(self.blockers(held, self.pull(held, reviews=opinions)), [])
+
     def test_newest_opinion_of_each_reviewer_counts(self):
         self.config["reviewSource"] = "github"
         held = self.work()
