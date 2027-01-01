@@ -41,6 +41,7 @@ DEFAULTS: dict[str, Any] = {
     "requiredKinds": [],
     "checks": [],
     "reviewSource": "recorded",
+    "feedback": {"enabled": False, "repo": None, "host": "github.com"},
 }
 REQUIRED = ("schema", "host", "repo", "account", "base", "approvers")
 
@@ -81,6 +82,10 @@ def check_config(raw: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(labels, dict) or set(labels) - set(DEFAULTS["labels"]):
         raise FactoryError("labels: unknown label field")
     config["labels"] = copy.deepcopy({**DEFAULTS["labels"], **labels})
+    feedback = raw.get("feedback", {})
+    if not isinstance(feedback, dict) or set(feedback) - set(DEFAULTS["feedback"]):
+        raise FactoryError("feedback: unknown field")
+    config["feedback"] = feedback = {**DEFAULTS["feedback"], **feedback}
 
     def require(condition: bool, message: str) -> None:
         if not condition:
@@ -89,6 +94,9 @@ def check_config(raw: dict[str, Any]) -> dict[str, Any]:
     def strings(value: Any) -> bool:
         return isinstance(value, list) and all(isinstance(v, str) and v for v in value)
 
+    require(isinstance(feedback["enabled"], bool) and bool(HOST_RE.fullmatch(str(feedback["host"])))
+            and (feedback["repo"] is None or bool(REPO_RE.fullmatch(str(feedback["repo"])))),
+            "feedback: give enabled, host, and repo as OWNER/NAME")
     require(config["schema"] == 1, "schema: only version 1 is supported")
     require(isinstance(config["host"], str) and bool(HOST_RE.fullmatch(config["host"])),
             "host: give a host name without a scheme or path")

@@ -1,0 +1,135 @@
+"""Prepare a report for the upstream project. The tool sends it only after a person confirms the exact text."""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+import platform
+import re
+import secrets
+from typing import Any
+
+from factory_git import git
+from factory_github import run_gh
+from factory_learn import group, local_cases, local_folder
+from factory_queue import FactoryError
+
+KINDS = ("bug", "improvement", "feedback")
+SEVERITIES = ("Blocks the work", "Wrong result", "Small problem")
+EMPTY = "_No response_"
+BOX = "- [ ] I removed private code, names, logs and secrets."
+CODE = "[code removed]"
+ENDING = r"(?:[A-Za-z][A-Za-z0-9]{0,7})"
+# The order is important: a later pattern must not see part of an earlier match.
+REMOVE_FIRST = (
+    (re.compile(r"(\x60{3,}|~{3,}).*?(\1|\Z)", re.S), CODE),
+    (re.compile(r"\x60[^\x60\n]*\x60"), CODE),
+    (re.compile(r"<!--.*?(-->|\Z)", re.S), ""),
+    (re.compile(r"(?m)^(?: {4}|\t).*\S.*$"), CODE),
+    # If the end of a secret is not certain, remove the rest of the paragraph or of the text.
+    (re.compile(r"[\"']?[\w-]*(?:password|passwd|pwd|secret|token|credential|authorization|"
+                r"(?:api|access|private)[ _-]?key|connection[ _-]?string)[\w-]*[\"']?\s*[:=]\s*"
+                r"(?:\"{3}.*?(?:\"{3}|\Z)|'{3}.*?(?:'{3}|\Z)|\"(?:\\.|[^\"\\])*(?:\"|\Z)|'(?:\\.|[^'\\])*(?:'|\Z))?"
+                r".*?(?=\n[ \t]*\n|\Z)", re.I | re.S), "[secret removed]"),
+)
+REMOVE = (
+    (re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.I), "[link removed]"),
+    (re.compile(r"\S+@\S+\.\S+"), "[address removed]"),
+    (re.compile(r"\b(gh[a-z]_|github_pat_|sk-|xox[a-z]-|AKIA|eyJ)[\w.-]+"), "[secret removed]"),
+    (re.compile(r"\S*[/\\]\S*"), "[path removed]"),
+    (re.compile(r"(?<![\w.])\.[A-Za-z][\w.-]*|\b[\w-]+(?:\.[\w-]+)*\." + ENDING + r"\b"), "[file removed]"),
+    (re.compile(r"(?<![\w@])@[\w-]+"), "[name removed]"),
+    (re.compile(r"#\d+\b"), "[issue removed]"),
+    (re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,}\b", re.I), "[id removed]"),
+)
+
+
+def redact(text: str, private: list[str]) -> str:
+    """Remove code, links, paths, IDs and the known private names. A person must still read the result."""
+    text = text.replace("\r\n", "\n")
+    for pattern, replacement in REMOVE_FIRST:
+        text = pattern.sub(replacement, text)
+    for pattern, replacement in REMOVE:
+        text = pattern.sub(replacement, text)
+    for value in sorted({v.strip() for v in private if v and v.strip()}, key=len, reverse=True):
+        text = re.sub(rf"(?<!\w){re.escape(value)}(?!\w)", "[name removed]", text, flags=re.I)
+    text = "".join(c for c in text if c == "\n" or c.isprintable())
+    # A heading or a check box in the text could change the meaning of the report.
+    return re.sub(r"(?m)^[ \t]*(#+[ \t]*|[-*][ \t]*\[.\][ \t]*)", "", text).strip()
+
+
+def confirmed(text: str) -> str:
+    """Return the text that is sent. Only the check box is different from the draft."""
+    return text.replace(BOX, BOX.replace("[ ]", "[X]"))
+
+
+def source_id(repo: Path) -> str:
+    """Use one random value for each clone. It lets the upstream project count separate sources."""
+    path = local_folder(repo) / "source-id"
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(secrets.token_hex(8), encoding="ascii")
+    return path.read_text(encoding="ascii").strip()
+
+
+def tool_version() -> str:
+    digest = hashlib.sha256()
+    for path in sorted(Path(__file__).resolve().parent.glob("*.py")):
+        digest.update(path.read_bytes())
+    return f"content-{digest.hexdigest()[:12]}"
+
+
+def draft(repo: Path, config: dict[str, Any], *, kind: str, severity: str, what: str, expected: str,
+          steps: str = "", related: int | None = None, private: list[str] | None = None) -> dict[str, str]:
+    """Write the report to a local file and return its exact text and digest."""
+    if kind not in KINDS or severity not in SEVERITIES:
+        raise FactoryError(f"Use a kind from {KINDS} and a severity from {SEVERITIES}")
+    names = [config["host"], config["repo"], *config["repo"].split("/"), config["account"], *config["approvers"],
+             *(private or [])]
+    counts = "\n".join(f"- {code}: {len(cases)} separate case{'s' if len(cases) > 1 else ''}"
+                       for code, cases in sorted(group(local_cases(repo)).items()))
+    version = git(repo, "version").replace("git version", "Git")
+    environment = f"{platform.system()} {platform.release()}, Python {platform.python_version()}, {version}"
+    sections = (
+        ("Report format", f"my-skills-report/v1 {kind}"), ("Skill", "sim-factory"),
+        ("Skill version or commit", tool_version()), ("Severity", severity),
+        ("What happened", redact(what, names)), ("What you expected", redact(expected, names)),
+        ("Steps to reproduce", redact(steps, names)),
+        ("Evidence", counts or "No repeated refusal is in the local history."), ("Environment", environment),
+        ("Related report", f"#{related}" if related else ""), ("Source ID", source_id(repo)), ("Safety check", BOX))
+    text = "\n\n".join(f"### {name}\n\n{value or EMPTY}" for name, value in sections) + "\n"
+    digest = hashlib.sha256(confirmed(text).encode()).hexdigest()
+    path = local_folder(repo) / "feedback" / f"{digest}.md"
+    for state in (".sending", ".sent"):
+        if path.with_suffix(state).exists():
+            raise FactoryError(f"The tool sent or tried to send this exact text before. Look in the upstream project. "
+                               f"To try again, remove {path.with_suffix(state)}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode())
+    return {"text": text, "digest": digest, "file": str(path)}
+
+
+def send(repo: Path, config: dict[str, Any], digest: str, run: Any = run_gh) -> str:
+    """Create one public issue. The digest is the hash of the exact text that a person confirmed."""
+    settings = config["feedback"]
+    if not settings["enabled"] or not settings["repo"]:
+        raise FactoryError("Feedback is off. Set feedback.enabled and feedback.repo in the config to use it")
+    path = local_folder(repo) / "feedback" / f"{digest}.md"
+    if not re.fullmatch(r"[0-9a-f]{64}", digest) or not path.is_file():
+        raise FactoryError("There is no unsent draft with this digest. Make a draft and read it first")
+    text = confirmed(path.read_bytes().decode())
+    if hashlib.sha256(text.encode()).hexdigest() != digest:
+        raise FactoryError("The draft changed after it was made. Make a new draft and read it")
+    active = path.with_suffix(".sending")
+    try:
+        path.rename(active)  # Only one process can do this, so the same draft cannot be sent twice.
+    except OSError as exc:
+        raise FactoryError("Another process sends this draft") from exc
+    title = re.search(r"### What happened\n\n(.*)", text)[1][:80]
+    result = run(["issue", "create", "--repo", f"{settings['host']}/{settings['repo']}",
+                  "--title", f"sim-factory: {title}", "--body-file", "-"], text)
+    if result.returncode:
+        raise FactoryError(f"The result is not known. Look in {settings['repo']} before you make a new draft: "
+                           f"{result.stderr.strip()[-500:]}")
+    active.rename(path.with_suffix(".sent"))
+    return result.stdout.strip()

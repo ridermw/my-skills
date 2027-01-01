@@ -6,18 +6,25 @@ from __future__ import annotations
 import argparse
 import contextlib
 from datetime import datetime, timezone
+import getpass
 import json
 from pathlib import Path
+import platform
+import secrets
 import shlex
 import sys
 from typing import Any
 
+import factory_benchmark as benchmark
 import factory_claims as claims
+import factory_feedback as feedback
 import factory_git as git
 import factory_github as github
+import factory_improve as improve
+import factory_learn as learn
 import factory_receipt as receipts
 import factory_review as reviews
-from factory_queue import FactoryError, check_config, decide, load_json, revision
+from factory_queue import FactoryError, check_config, decide, format_time, load_json, revision
 
 CONFIG_NAME = ".sim-factory/config.json"
 EXIT_OK, EXIT_ERROR, EXIT_REFUSED = 0, 1, 3
@@ -41,10 +48,11 @@ class Context:
     """The config, the queue source and the claim store for one command."""
 
     def __init__(self, args: argparse.Namespace, clock):
-        self.args, self.now = args, clock
+        self.args, self.now, self.codes, self.config = args, clock, [], None
+        if args.cmd == "benchmark":
+            return  # It uses only temporary repositories.
         self.repo = Path(git.git(Path(args.repo_dir), "rev-parse", "--show-toplevel"))
         self.config_file = Path(args.config).resolve() if args.config else self.repo / CONFIG_NAME
-        self.config = None
         if args.cmd == "init":
             return
         self.config, self.config_commit = check_config(load_json(self.config_file)), None
@@ -113,6 +121,12 @@ class Context:
         base = git.remote_tip(self.repo, self.config["remote"], receipts.heads(self.config["base"]))
         if self.config_commit and base != self.config_commit:
             raise claims.Refused("base_moved", f"{self.config['base']} changed during this command. Run it again.")
+
+    def log(self) -> None:
+        """Keep refusals and blockers in the local history, so that `learn` can find patterns."""
+        if self.config and self.codes and getattr(self.args, "issue", None):
+            learn.log_event(self.repo, {"at": format_time(self.now()), "command": self.args.cmd,
+                                        "issue": self.args.issue, "codes": self.codes})
 
     def read_queue(self) -> dict[str, Any]:
         value = load_json(Path(self.queue)) if self.queue else self.reader.read_queue()
@@ -205,7 +219,66 @@ def cmd_review(ctx: Context) -> int:
     result = reviews.review(ctx.store, ctx.read_queue, ctx.read_pull, ctx.config, ctx.args.issue, now=ctx.now,
                             rerun=ctx.args.rerun, config_path=config_path, config_commit=ctx.config_commit)
     show(result)
+    ctx.codes = [b["code"] for b in result["blockers"]]
     return EXIT_OK if result["ready"] else EXIT_REFUSED
+
+
+def cmd_learn(ctx: Context) -> int:
+    show(learn.propose(ctx.store, ctx.now(), ctx.args.limit, ctx.read_queue()))
+    return EXIT_OK
+
+
+def cmd_benchmark(ctx: Context) -> int:
+    args = ctx.args
+    tool = Path(args.tool_dir).resolve() if args.tool_dir else Path(__file__).resolve().parent
+    seed = secrets.randbelow(2 ** 31) if args.seed is None else args.seed
+    if bool(args.baseline_dir) != bool(args.target):
+        raise FactoryError("Give --baseline-dir and --target together")
+    if args.baseline_dir:
+        result = benchmark.compare_tools(Path(args.baseline_dir).resolve(), tool, args.target, seed)
+        show(result)
+        return EXIT_OK if result["verdict"] == "improved" else EXIT_REFUSED
+    result = benchmark.run(tool, seed)
+    show(result)
+    return EXIT_OK if all(result[g]["passed"] == result[g]["total"] for g in ("visible", "heldOut")) else EXIT_REFUSED
+
+
+def cmd_improve(ctx: Context) -> int:
+    args = ctx.args
+    result = improve.run_round(
+        ctx.store, ctx.read_queue, ctx.config, args.issue, owner=args.owner, token=args.token, idea=args.idea,
+        hypothesis=args.hypothesis, target=args.target, now=ctx.now, apply=args.apply)
+    show({"applied": args.apply, **result})
+    return EXIT_OK if "plan" in result or result["round"]["verdict"] == "improved" else EXIT_REFUSED
+
+
+def cmd_reject_idea(ctx: Context) -> int:
+    args = ctx.args
+    entry = improve.reject_idea(ctx.store, args.idea, hypothesis=args.hypothesis, reason=args.reason,
+                                snapshot=ctx.read_queue(), now=ctx.now, apply=args.apply)
+    show({"applied": args.apply, "rejected": entry})
+    return EXIT_OK
+
+
+def cmd_feedback(ctx: Context) -> int:
+    args = ctx.args
+    if args.send:
+        show({"sent": feedback.send(ctx.repo, ctx.config, args.send)})
+        return EXIT_OK
+    if not (args.severity and args.what and args.expected):
+        raise FactoryError("Give --severity, --what and --expected, or --send DIGEST")
+    private = [getpass.getuser(), platform.node(), platform.node().partition(".")[0], ctx.repo.name]
+    for held in ctx.store.read().data["claims"].values():
+        private += [*held["workers"], held["branch"]]
+    result = feedback.draft(ctx.repo, ctx.config, kind=args.kind, severity=args.severity, what=args.what,
+                            expected=args.expected, steps=args.steps or "", related=args.related, private=private)
+    print(result["text"])
+    print("-" * 72)
+    print(f"This text is not sent. A person must read all of it, because it will be public.\n"
+          f"File: {result['file']}\n"
+          "The command below sends this text. It changes only the check box, to show that a person read the text:\n"
+          f"feedback --send {result['digest']}")
+    return EXIT_OK
 
 
 def cmd_init(ctx: Context) -> int:
@@ -338,16 +411,44 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--remote", default="origin")
     for name in ("host", "repo", "base", "account"):
         sub.add_argument("--" + name, help="Found automatically if possible")
+    sub = add("learn", cmd_learn, "Propose improvements from repeated failures")
+    sub.add_argument("--limit", type=int, default=3, choices=range(1, 6))
+    sub = add("benchmark", cmd_benchmark, "Run the fixed scenarios, or compare two versions of the tool", queue=False)
+    sub.add_argument("--tool-dir", help="Scripts folder of the version to test (default: this version)")
+    sub.add_argument("--baseline-dir", help="Scripts folder of the version before the change")
+    sub.add_argument("--target", help="Scenario that the change must repair")
+    sub.add_argument("--seed", type=int, help="Repeat the held-out values of an earlier run")
+    sub = add("improve", cmd_improve, "Measure one change to this tool for a claimed issue", issue=True, writes=True,
+              token=True)
+    sub.add_argument("--target", required=True, help="Scenario that the change must repair")
+    reject = add("reject-idea", cmd_reject_idea, "Record why an idea must not be tried again", writes=True)
+    for item in (sub, reject):
+        item.add_argument("--idea", required=True, help="ID from learn")
+        item.add_argument("--hypothesis", required=True)
+    reject.add_argument("--reason", required=True)
+    sub = add("feedback", cmd_feedback, "Draft a public report for the upstream project", queue=False)
+    sub.add_argument("--kind", choices=feedback.KINDS, default="feedback")
+    sub.add_argument("--severity", choices=feedback.SEVERITIES)
+    for name in ("what", "expected", "steps"):
+        sub.add_argument("--" + name)
+    sub.add_argument("--related", type=int, help="Issue number in the upstream project")
+    sub.add_argument("--send", metavar="DIGEST", help="Send this draft after a person read and confirmed it")
     add("doctor", cmd_doctor, "Test the config, host, account and permissions", queue=False)
     add("status", cmd_status, "Show all claims", queue=False)
     return parser
 
 
 def main(argv: list[str] | None = None, *, clock=None) -> int:
-    args = build_parser().parse_args(argv)
+    args, ctx = build_parser().parse_args(argv), None
     try:
-        return args.func(Context(args, clock or (lambda: datetime.now(timezone.utc))))
+        ctx = Context(args, clock or (lambda: datetime.now(timezone.utc)))
+        code = args.func(ctx)
+        ctx.log()
+        return code
     except claims.Refused as exc:
+        if ctx:
+            ctx.codes = [exc.code]
+            ctx.log()
         show({"refused": exc.code, "message": str(exc)})
         return EXIT_REFUSED
     except FactoryError as exc:

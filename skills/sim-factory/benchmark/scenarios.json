@@ -1,0 +1,974 @@
+[
+  {
+    "id": "only-approved-issue-is-selected",
+    "fault": "A proposed issue was treated as ready.",
+    "issues": [
+      {
+        "n": "@1",
+        "labels": [],
+        "approved": false
+      },
+      {
+        "n": "@2",
+        "labels": [
+          "requires:human"
+        ]
+      },
+      {
+        "n": "@3",
+        "after": [
+          "@2"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "select",
+        "selected": "@2",
+        "why": {
+          "@1": "not_approved",
+          "@3": "dependency_open"
+        }
+      }
+    ]
+  },
+  {
+    "id": "edit-after-approval-is-refused",
+    "fault": "The scope changed after the approval.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      },
+      {
+        "n": "@3",
+        "paths": [
+          "@root/three/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "issue": "@1",
+        "set": {
+          "editedAt": "2026-01-06T00:00:00Z"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "select",
+        "selected": "@3",
+        "why": {
+          "@1": "scope_changed"
+        }
+      }
+    ]
+  },
+  {
+    "id": "second-worker-is-refused",
+    "fault": "Two schedulers dispatched the same work.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@b",
+        "run": "claim @1 --owner @b  --apply",
+        "exit": 3,
+        "refused": "claimed"
+      }
+    ]
+  },
+  {
+    "id": "overlapping-paths-are-refused",
+    "fault": "Two workers changed the same module.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      },
+      {
+        "n": "@2",
+        "paths": [
+          "@root/one/file.txt"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@b",
+        "run": "claim @2 --owner @b  --apply",
+        "exit": 3,
+        "refused": "path_conflict"
+      }
+    ]
+  },
+  {
+    "id": "replaced-worker-cannot-write",
+    "fault": "A stale worker wrote after it lost its claim.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@b",
+        "run": "claim @1 --owner @b --take-over $token:@1 --apply",
+        "hours": 2,
+        "keepToken": true
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --note late --apply",
+        "exit": 3,
+        "refused": "claim_lost"
+      }
+    ]
+  },
+  {
+    "id": "combined-result-is-checked",
+    "fault": "Two branches passed alone, but the build failed after they were combined.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      },
+      {
+        "n": "@2",
+        "paths": [
+          "@root/two/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1",
+          "renamed": ""
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@b",
+        "run": "claim @2 --owner @b  --apply"
+      },
+      {
+        "as": "@b",
+        "commit": {
+          "@root/two/b.txt": "1",
+          "uses-old-name": ""
+        }
+      },
+      {
+        "as": "@b",
+        "run": "checkpoint @2 --owner @b --token $token:@2 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "receipt @1 --owner @a --token $token:@1  --apply"
+      },
+      {
+        "as": "@b",
+        "run": "receipt @2 --owner @b --token $token:@2  --apply"
+      },
+      {
+        "merge": "@1"
+      },
+      {
+        "as": "@b",
+        "run": "receipt @2 --owner @b --token $token:@2  --apply",
+        "exit": 3,
+        "is": {
+          "receipt.passed": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "false-clean-report-is-found",
+    "fault": "A worker reported a clean run, but the standard script failed.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1",
+          "fail-test": ""
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "receipt @1 --owner @a --token $token:@1  --apply",
+        "exit": 3,
+        "is": {
+          "receipt.checks.0.exitCode": 7
+        }
+      }
+    ]
+  },
+  {
+    "id": "moved-base-makes-a-receipt-stale",
+    "fault": "A ready report stayed valid after another merge.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "receipt @1 --owner @a --token $token:@1  --apply"
+      },
+      {
+        "as": "@a",
+        "run": "record-review @1 --commit $head:@1 --reviewer @c --verdict approve --report $report --apply"
+      },
+      {
+        "as": "@a",
+        "run": "release @1 --owner @a --token $token:@1 --outcome review --apply"
+      },
+      {
+        "pull": "@1"
+      },
+      {
+        "as": "@a",
+        "run": "review @1 --pr $pull:@1",
+        "ready": true
+      },
+      {
+        "base": {
+          "other.txt": "1"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "review @1 --pr $pull:@1",
+        "exit": 3,
+        "blockers": [
+          "base_moved"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "moved-base-reaches-a-stacked-receipt",
+    "fault": "Receipts above a moved base stayed valid.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      },
+      {
+        "n": "@2",
+        "paths": [
+          "@root/two/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "receipt @1 --owner @a --token $token:@1  --apply"
+      },
+      {
+        "as": "@b",
+        "run": "claim @2 --owner @b  --apply"
+      },
+      {
+        "as": "@b",
+        "commit": {
+          "@root/two/b.txt": "1"
+        },
+        "on": "@1"
+      },
+      {
+        "as": "@b",
+        "run": "checkpoint @2 --owner @b --token $token:@2 --commit HEAD --apply"
+      },
+      {
+        "as": "@b",
+        "run": "receipt @2 --owner @b --token $token:@2 --base $branch:@1 --apply"
+      },
+      {
+        "base": {
+          "other.txt": "1"
+        }
+      },
+      {
+        "as": "@b",
+        "run": "record-review @2 --commit $head:@2 --reviewer @c --verdict approve --report $report --apply"
+      },
+      {
+        "as": "@b",
+        "run": "release @2 --owner @b --token $token:@2 --outcome review --apply"
+      },
+      {
+        "pull": "@2"
+      },
+      {
+        "as": "@b",
+        "run": "review @2 --pr $pull:@2",
+        "exit": 3,
+        "includes": "base_moved"
+      }
+    ]
+  },
+  {
+    "id": "changed-base-of-a-stacked-pull-request-is-found",
+    "fault": "A pull request would deliver lower work that nobody merged.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      },
+      {
+        "n": "@2",
+        "paths": [
+          "@root/two/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "receipt @1 --owner @a --token $token:@1  --apply"
+      },
+      {
+        "as": "@b",
+        "run": "claim @2 --owner @b  --apply"
+      },
+      {
+        "as": "@b",
+        "commit": {
+          "@root/two/b.txt": "1"
+        },
+        "on": "@1"
+      },
+      {
+        "as": "@b",
+        "run": "checkpoint @2 --owner @b --token $token:@2 --commit HEAD --apply"
+      },
+      {
+        "as": "@b",
+        "run": "receipt @2 --owner @b --token $token:@2 --base $branch:@1 --apply"
+      },
+      {
+        "as": "@b",
+        "run": "record-review @2 --commit $head:@2 --reviewer @c --verdict approve --report $report --apply"
+      },
+      {
+        "as": "@b",
+        "run": "release @2 --owner @b --token $token:@2 --outcome review --apply"
+      },
+      {
+        "pull": "@2"
+      },
+      {
+        "as": "@b",
+        "run": "review @2 --pr $pull:@2",
+        "exit": 3,
+        "includes": "receipt_base"
+      }
+    ]
+  },
+  {
+    "id": "reopened-issue-cannot-write",
+    "fault": "A closed issue freed its paths, but its old worker could still write after a reopen.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      },
+      {
+        "n": "@2",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "issue": "@1",
+        "set": {
+          "state": "CLOSED"
+        }
+      },
+      {
+        "as": "@b",
+        "run": "claim @2 --owner @b  --apply"
+      },
+      {
+        "issue": "@1",
+        "set": {
+          "state": "OPEN"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --note late --apply",
+        "exit": 3,
+        "refused": "claim_lost"
+      }
+    ]
+  },
+  {
+    "id": "other-branch-cannot-repair-a-receipt",
+    "fault": "The help of an unmerged branch made a receipt valid.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      },
+      {
+        "n": "@2",
+        "paths": [
+          "@root/two/"
+        ]
+      }
+    ],
+    "config": {
+      "checks": [
+        {
+          "name": "tests",
+          "kind": "test",
+          "command": [
+            "test",
+            "-f",
+            "@root/one/needed"
+          ]
+        }
+      ]
+    },
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/needed": ""
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@b",
+        "run": "claim @2 --owner @b  --apply"
+      },
+      {
+        "as": "@b",
+        "commit": {
+          "@root/two/b.txt": "1"
+        }
+      },
+      {
+        "as": "@b",
+        "run": "checkpoint @2 --owner @b --token $token:@2 --commit HEAD --apply"
+      },
+      {
+        "as": "@b",
+        "run": "receipt @2 --owner @b --token $token:@2 --combine-with $branch:@1 --apply",
+        "exit": 3,
+        "is": {
+          "receipt.passed": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "file-outside-the-claim-is-found",
+    "fault": "A file name with a leading space passed the path check.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1",
+          " @root/one/b.txt": "1"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "receipt @1 --owner @a --token $token:@1  --apply"
+      },
+      {
+        "as": "@a",
+        "run": "record-review @1 --commit $head:@1 --reviewer @c --verdict approve --report $report --apply"
+      },
+      {
+        "as": "@a",
+        "run": "release @1 --owner @a --token $token:@1 --outcome review --apply"
+      },
+      {
+        "pull": "@1"
+      },
+      {
+        "as": "@a",
+        "run": "review @1 --pr $pull:@1",
+        "exit": 3,
+        "blockers": [
+          "outside_paths"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "direct-push-is-found",
+    "fault": "A push without the tool was not visible in the review.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "receipt @1 --owner @a --token $token:@1  --apply"
+      },
+      {
+        "as": "@a",
+        "run": "record-review @1 --commit $head:@1 --reviewer @c --verdict approve --report $report --apply"
+      },
+      {
+        "as": "@a",
+        "run": "release @1 --owner @a --token $token:@1 --outcome review --apply"
+      },
+      {
+        "pull": "@1"
+      },
+      {
+        "rogue": "@1"
+      },
+      {
+        "as": "@a",
+        "run": "review @1 --pr $pull:@1",
+        "exit": 3,
+        "blockers": [
+          "unrecorded_commit"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "removed-check-makes-a-receipt-invalid",
+    "fault": "A receipt stayed valid for a different list of commands.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "receipt @1 --owner @a --token $token:@1  --apply"
+      },
+      {
+        "as": "@a",
+        "run": "record-review @1 --commit $head:@1 --reviewer @c --verdict approve --report $report --apply"
+      },
+      {
+        "as": "@a",
+        "run": "release @1 --owner @a --token $token:@1 --outcome review --apply"
+      },
+      {
+        "pull": "@1"
+      },
+      {
+        "dropCheck": 1
+      },
+      {
+        "as": "@a",
+        "run": "review @1 --pr $pull:@1",
+        "exit": 3,
+        "blockers": [
+          "checks_differ"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "merged-work-needs-a-newer-approval",
+    "fault": "An open issue was selected again after its work merged.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      },
+      {
+        "n": "@3",
+        "paths": [
+          "@root/three/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "issue": "@1",
+        "set": {
+          "pullRequests": [
+            {
+              "number": 90,
+              "state": "MERGED",
+              "base": "@base",
+              "head": "x",
+              "mergedAt": "2026-01-06T00:00:00Z"
+            }
+          ]
+        }
+      },
+      {
+        "as": "@a",
+        "run": "select",
+        "selected": "@3",
+        "why": {
+          "@1": "already_merged"
+        }
+      }
+    ]
+  },
+  {
+    "id": "earlier-worker-is-not-independent",
+    "fault": "A worker abandoned an issue and then approved the work of the next worker.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a --apply"
+      },
+      {
+        "as": "@a",
+        "run": "release @1 --owner @a --token $token:@1 --outcome abandon --apply"
+      },
+      {
+        "as": "@b",
+        "run": "claim @1 --owner @b --apply"
+      },
+      {
+        "as": "@b",
+        "commit": {
+          "@root/one/a.txt": "1"
+        }
+      },
+      {
+        "as": "@b",
+        "run": "checkpoint @1 --owner @b --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "record-review @1 --commit $head:@1 --reviewer @a --verdict approve --report $report --apply",
+        "exit": 3,
+        "refused": "not_independent"
+      }
+    ]
+  },
+  {
+    "id": "incomplete-queue-is-not-ready",
+    "fault": "GitHub returned only a part of the labels, and the review still reported ready.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "receipt @1 --owner @a --token $token:@1  --apply"
+      },
+      {
+        "as": "@a",
+        "run": "record-review @1 --commit $head:@1 --reviewer @c --verdict approve --report $report --apply"
+      },
+      {
+        "as": "@a",
+        "run": "release @1 --owner @a --token $token:@1 --outcome review --apply"
+      },
+      {
+        "pull": "@1"
+      },
+      {
+        "as": "@a",
+        "run": "review @1 --pr $pull:@1",
+        "ready": true
+      },
+      {
+        "queue": {
+          "complete": false
+        }
+      },
+      {
+        "as": "@a",
+        "run": "review @1 --pr $pull:@1",
+        "exit": 3,
+        "blockers": [
+          "snapshot_incomplete"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "late-prerequisite-stops-the-review",
+    "fault": "Someone added a prerequisite after the claim, and the review still reported ready.",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      },
+      {
+        "n": "@2",
+        "paths": [
+          "@root/two/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "receipt @1 --owner @a --token $token:@1  --apply"
+      },
+      {
+        "as": "@a",
+        "run": "record-review @1 --commit $head:@1 --reviewer @c --verdict approve --report $report --apply"
+      },
+      {
+        "as": "@a",
+        "run": "release @1 --owner @a --token $token:@1 --outcome review --apply"
+      },
+      {
+        "pull": "@1"
+      },
+      {
+        "as": "@a",
+        "run": "review @1 --pr $pull:@1",
+        "ready": true
+      },
+      {
+        "issue": "@1",
+        "set": {
+          "blockedBy": [
+            "@2"
+          ]
+        }
+      },
+      {
+        "as": "@a",
+        "run": "review @1 --pr $pull:@1",
+        "exit": 3,
+        "blockers": [
+          "dependency_open"
+        ]
+      }
+    ]
+  }
+]

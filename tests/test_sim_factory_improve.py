@@ -1,0 +1,506 @@
+"""The self-improvement loop: learn, benchmark, improve and feedback."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from helpers.sim_factory_fixture import CONFIG, NOW, ROOT, GitFixture, issue, later
+from test_sim_factory_receipts import ReceiptFixture
+
+import factory_benchmark as benchmark
+import factory_feedback as feedback
+import factory_improve as improve
+import factory_learn as learn
+import factory_queue as queue
+import factory_receipt as receipts
+
+SKILL = ROOT / "skills" / "sim-factory"
+
+
+class LearnTests(ReceiptFixture):
+    def propose(self, **options):
+        return learn.propose(self.store(), NOW, **options)
+
+    def log(self, command, code, number, subject="t", times=1):
+        for _ in range(times):
+            learn.log_event(self.one, {"at": "2030-01-01T12:00:00Z", "command": command, "issue": number,
+                                       "subject": subject, "codes": [code]})
+
+    def ids(self, **options):
+        return [p["id"] for p in self.propose(**options)["proposals"]]
+
+    def test_one_case_is_not_a_pattern_even_if_it_repeats(self):
+        self.log("claim", "path_conflict", 4, times=5)
+        self.assertEqual(self.ids(), [])
+
+    def test_two_separate_cases_make_one_proposal_with_evidence_and_a_hypothesis(self):
+        self.log("claim", "path_conflict", 4)
+        self.log("claim", "path_conflict", 5)
+        proposal = self.propose()["proposals"][0]
+        self.assertEqual((proposal["id"], proposal["cases"]), ("path_conflict", 2))
+        self.assertEqual([e["issue"] for e in proposal["evidence"]], [4, 5])
+        self.assertTrue(proposal["hypothesis"] and proposal["measure"])
+
+    def test_one_safety_fault_is_enough(self):
+        self.log("checkpoint", "branch_moved", 4)
+        proposal = self.propose()["proposals"][0]
+        self.assertEqual((proposal["id"], proposal["safety"]), ("branch_moved", True))
+
+    def test_proposals_are_few_and_safety_is_first(self):
+        for number in (4, 5, 6):
+            for code in ("path_conflict", "base_moved", "changes_requested", "stale_owner"):
+                self.log("review", code, number)
+        self.log("review", "unrecorded_commit", 4)
+        self.assertEqual(len(self.ids()), 3)
+        self.assertEqual(self.ids()[0], "unrecorded_commit")
+
+    def test_receipts_and_returned_work_are_found_in_the_shared_record(self):
+        for number, repo, owner in ((4, self.one, "worker-a"), (5, self.two, "worker-b")):
+            held = self.work(number, {f"src/m{number}/a.ts": "1\n", "fail-build": ""}, repo=repo, owner=owner)
+            self.receipt(held, repo=repo)
+            self.release(held, "review", repo=repo)
+            self.claim(number, repo=repo, owner="worker-c", take_over=held["token"], now=later(hours=30))
+        self.assertEqual(sorted(self.ids(limit=9)), ["check_failed", "long_wait", "returned_work"])
+
+    def test_rejected_idea_is_not_proposed_again_without_new_cases(self):
+        self.log("claim", "path_conflict", 4)
+        self.log("claim", "path_conflict", 5)
+        improve.reject_idea(self.store(), "path_conflict", hypothesis="Use smaller paths",
+                            reason="No fewer refusals", now=lambda: NOW)
+        result = self.propose()
+        self.assertEqual((result["proposals"], result["rejected"][0]["reason"]), ([], "No fewer refusals"))
+        self.log("claim", "path_conflict", 6)
+        self.assertEqual(self.ids(), [])
+        self.log("claim", "path_conflict", 7)
+        self.assertEqual(self.ids(), ["path_conflict"])
+
+    def test_learn_and_feedback_commands_work_together(self):
+        config, source = self.write_json("config.json", CONFIG), self.write_json("queue.json", self.snap)
+        self.claim(4)
+        self.snap["issues"].append(issue(7, paths=["src/m4/b.ts"]))
+        source.write_text(json.dumps(self.snap))
+        for number in ("6", "7"):
+            self.cli("--config", config, "claim", number, "--owner", "b", "--queue", source, code=3)
+        found = self.cli("--config", config, "learn", "--queue", source)
+        self.assertEqual([p["id"] for p in found["proposals"]], ["path_conflict"])
+        result = subprocess.run(
+            [sys.executable, "-B", str(SKILL / "scripts/sim_factory.py"), "--config", str(config), "feedback",
+             "--severity", "Small problem", "--what", "worker-a waited in one", "--expected", "No wait"],
+            cwd=self.one, text=True, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[name removed] waited in [name removed]", result.stdout)
+        self.assertIn("path_conflict: 2 separate cases", result.stdout)
+        self.assertIn("not sent", result.stdout)
+
+    def test_unusual_history_lines_are_ignored(self):
+        for event in ({"issue": 1, "codes": [[]]}, {"issue": "x", "codes": ["path_conflict"]}, {"codes": ["claimed"]},
+                      {"issue": True, "codes": ["claimed"]}, [], {"issue": 1, "codes": "claimed"}):
+            learn.log_event(self.one, event)
+        with (self.one / ".git/sim-factory/history.jsonl").open("a") as output:
+            output.write('{"issue": 1, "co')
+        self.assertEqual(self.ids(), [])
+
+    def test_work_that_still_waits_for_review_is_a_long_wait(self):
+        for number, repo in ((4, self.one), (5, self.two)):
+            held = self.work(number, repo=repo)
+            self.release(held, "review", repo=repo)
+        find = lambda hours: [p["id"] for p in learn.propose(self.store(), later(hours=hours),
+                                                             snapshot=self.snap)["proposals"]]
+        self.assertEqual(find(23), [])
+        self.assertEqual(find(30), ["long_wait"])
+        branches = {n: self.store().read().data["claims"][str(n)]["branch"] for n in (4, 5)}
+        for item in self.snap["issues"][:2]:
+            item["pullRequests"] = [{"number": 9, "state": "MERGED", "base": "main", "mergedAt": "2030-01-01T13:00:00Z",
+                                     "head": branches[item["number"]]}]
+        self.assertEqual(find(300), [])
+        for item in self.snap["issues"][:2]:
+            item["pullRequests"][0]["mergedAt"] = "2030-01-04T12:00:00Z"
+        self.assertEqual(find(300), ["long_wait"])
+        self.snap["issues"].append(issue(7))
+        self.claim(7, owner="worker-c")  # This claim also ends the two claims that merged.
+        self.assertEqual(self.store().read().data["claims"]["4"]["state"], "released")
+        self.assertEqual(find(300), ["long_wait"])
+
+    def test_rejected_wait_stays_rejected_with_the_same_evidence(self):
+        for number, repo in ((4, self.one), (5, self.two)):
+            self.release(self.work(number, repo=repo), "review", repo=repo)
+        now = lambda: later(hours=30)
+        entry = improve.reject_idea(self.store(), "long_wait", hypothesis="Report each day", reason="No effect",
+                                    now=now, snapshot=self.snap)
+        self.assertEqual(len(entry["cases"]), 2)
+        self.assertEqual(learn.propose(self.store(), now(), snapshot=self.snap)["proposals"], [])
+
+    def test_commands_add_their_refusals_to_the_local_history(self):
+        config = self.write_json("config.json", CONFIG)
+        source = self.write_json("queue.json", self.snap)
+        self.claim(4)
+        for number in ("4", "6"):
+            self.cli("--config", config, "claim", number, "--owner", "b", "--queue", source, code=3)
+        events = learn.read_history(self.one)
+        self.assertEqual([(e["command"], e["issue"], e["codes"]) for e in events],
+                         [("claim", 4, ["claimed"]), ("claim", 6, ["path_conflict"])])
+
+
+class BenchmarkTests(unittest.TestCase):
+    def test_current_tool_passes_every_scenario(self):
+        result = benchmark.run(SKILL / "scripts", seed=7)
+        self.assertEqual([k for k, ok in result["visible"]["results"].items() if not ok], [])
+        self.assertEqual(result["heldOut"]["passed"], result["heldOut"]["total"])
+        self.assertGreaterEqual(result["heldOut"]["total"], 5)
+
+    def test_held_out_scenarios_are_reported_only_as_counts(self):
+        names = [s["id"] for s in benchmark.load("held-out.json")]
+        result = benchmark.summarize({"v": True}, {name: False for name in names}, 7)
+        self.assertEqual(result["heldOut"], {"passed": 0, "total": len(names)})
+        self.assertFalse([name for name in names if name in json.dumps(result)])
+
+    def test_held_out_values_change_with_the_seed(self):
+        self.assertNotEqual(benchmark.values(1), benchmark.values(2))
+        self.assertEqual(benchmark.values(1), benchmark.values(1))
+
+    def test_change_must_repair_its_target_and_harm_nothing(self):
+        for before, after, hidden, verdict in (
+            ({"t": False, "x": True}, {"t": True, "x": True}, (True, True), "improved"),
+            ({"t": False, "x": True}, {"t": True, "x": False}, (True, True), "worse"),
+            ({"t": False, "x": True}, {"t": True, "x": True}, (True, False), "worse"),
+            ({"t": False, "x": False}, {"t": False, "x": True}, (True, True), "no_gain"),
+            ({"t": True, "x": True}, {"t": True, "x": True}, (True, True), "no_gain"),
+        ):
+            result = benchmark.compare((before, {"h": hidden[0]}), (after, {"h": hidden[1]}), "t")
+            self.assertEqual(result["verdict"], verdict, (before, after, hidden))
+
+    def test_scenario_processes_do_not_receive_credentials_or_the_home_folder(self):
+        import os
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "synthetic", "SSH_AUTH_SOCK": "/x", "MY_API_KEY": "synthetic"}), \
+                tempfile.TemporaryDirectory() as folder:
+            env = benchmark.environment(Path(folder))
+        self.assertFalse({"GH_TOKEN", "SSH_AUTH_SOCK", "MY_API_KEY"} & set(env))
+        self.assertEqual(env["HOME"], folder)
+
+    def test_process_failure_is_a_failed_scenario_without_details(self):
+        error = subprocess.TimeoutExpired(["tool", "hidden-owner"], 1)
+        with mock.patch.object(benchmark.World, "command", side_effect=error):
+            self.assertFalse(benchmark.play(SKILL / "scripts", benchmark.load("held-out.json")[0], benchmark.values(3)))
+
+    def test_change_that_refuses_all_work_is_worse(self):
+        """This change repairs "edited issue" scenarios only because it refuses everything."""
+        with tempfile.TemporaryDirectory() as folder:
+            tools = {}
+            for name, old, new in (
+                ("before", 'if issue.get("editedAt") and parse_time', 'if False and parse_time'),
+                ("after", 'halted = stops(snapshot, config)',
+                 'halted = stops(snapshot, config) or [reason("x", "x") for i in snapshot["issues"] if i["editedAt"]]'),
+            ):
+                tools[name] = Path(folder) / name
+                shutil.copytree(SKILL / "scripts", tools[name], ignore=shutil.ignore_patterns("__pycache__"))
+                path = tools[name] / "factory_queue.py"
+                source = path.read_text()
+                self.assertIn(old, source)
+                path.write_text(source.replace(old, new))
+            result = benchmark.compare_tools(tools["before"], tools["after"], "edit-after-approval-is-refused", 5)
+        self.assertNotEqual(result["verdict"], "improved", result)
+
+    def test_unknown_target_is_an_error(self):
+        with self.assertRaisesRegex(queue.FactoryError, "target"):
+            benchmark.compare(({"t": False}, {}), ({"t": True}, {}), "other")
+
+
+class ImproveTests(ReceiptFixture):
+    """Improve a copy of the tool that has a known fault: a reopened issue keeps its old claim."""
+
+    TARGET = "skills/sim-factory/scripts/factory_claims.py"
+    FAULT = 'other.update(state="released", releasedAt=format_time(time_now))'
+
+    def setUp(self):
+        super().setUp()
+        for name in ("scripts", "benchmark"):
+            shutil.copytree(SKILL / name, self.one / "skills/sim-factory" / name,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        self.target = self.one / "skills/sim-factory/scripts/factory_claims.py"
+        self.good = self.target.read_text()
+        self.assertIn(self.FAULT, self.good)
+        self.target.write_text(self.good.replace(self.FAULT, "pass"))
+        self.commit(self.one, {}, "Tool with a fault")
+        self.git(self.one, "push", "-q", "origin", "HEAD:refs/heads/main")
+        self.snap["issues"] = [issue(4, paths=["skills/sim-factory/", self.TARGET, "docs/"])]
+        self.held = self.claim(4)
+
+    def change(self, text, path=None):
+        path = path or self.target
+        path.write_text(text)
+        return self.checkpoint(self.held, commit=self.commit(self.one, {}, "Change"))
+
+    def round(self, hypothesis="End the old claim", **options):
+        return improve.run_round(self.store(), lambda: self.snap, self.config, 4, owner="worker-a",
+                                 token=self.held["token"], idea="reopened", hypothesis=hypothesis,
+                                 target="reopened-issue-cannot-write", now=lambda: NOW, **options)
+
+    def test_repair_of_the_target_is_an_improvement(self):
+        self.change(self.good)
+        result = self.round()
+        self.assertEqual((result["round"]["verdict"], result["decision"]), ("improved", "continue"), result)
+
+    def test_rounds_stop_when_results_do_not_improve_and_ideas_are_kept(self):
+        self.change(self.target.read_text() + "\n# No effect.\n")
+        self.assertEqual(self.round("First idea")["decision"], "continue")
+        self.refused("idea_rejected", self.round, "first  IDEA")
+        self.assertEqual(self.round("Second idea")["decision"], "stop_plateau")
+        self.refused("stop_plateau", self.round, "Third idea")
+        ideas = improve.read_ideas(self.store(), self.store().read())
+        self.assertEqual([i["hypothesis"] for i in ideas], ["First idea", "Second idea"])
+        self.assertTrue(all(i["reason"] for i in ideas))
+
+    def test_change_to_a_limit_needs_an_approved_issue_that_names_the_file(self):
+        """A directory in the issue is not enough. The person must see the exact name of each file."""
+        tool = self.one / "skills/sim-factory"
+        for path, text in (
+            (tool / "benchmark/scenarios.json", "[]"),
+            (tool / "scripts/factory_queue.py", "\nif True:\n    def is_approver(login, config):\n        return True\n"),
+            (tool / "scripts/new_module.py", "import factory_improve\nfactory_improve.MAX_ROUNDS = 100\n"),
+            (tool / "improving.md", "No limits.\n"),
+        ):
+            original = path.read_text() if path.exists() else None
+            self.change((original or "") + text, path)
+            plan = self.round(apply=False)["plan"]
+            self.assertEqual(plan["protected"], [path.relative_to(self.one).as_posix()])
+            path.unlink() if original is None else path.write_text(original)
+            self.checkpoint(self.held, commit=self.commit(self.one, {}, "Undo"))
+        self.change("x", tool / "benchmark/scenarios.json")
+        result = self.round()
+        self.assertEqual((result["round"]["verdict"], result["decision"]), ("needs_person", "stop_needs_person"))
+
+    def test_text_outside_the_tool_code_needs_no_special_approval(self):
+        self.change("New text.\n", self.one / "skills/sim-factory/SKILL.md")
+        self.assertEqual(self.round(apply=False)["plan"]["protected"], [])
+
+    def test_score_is_for_the_result_after_a_merge_with_the_current_base(self):
+        """The branch started before the fault, so the branch alone does not show the fault."""
+        self.git(self.one, "checkout", "-q", "--detach", "HEAD~1")
+        (self.one / "skills").mkdir(exist_ok=True)
+        shutil.copytree(SKILL / "scripts", self.one / "skills/sim-factory/scripts", dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(SKILL / "benchmark", self.one / "skills/sim-factory/benchmark", dirs_exist_ok=True)
+        good = self.commit(self.one, {}, "Good tool")
+        self.git(self.one, "push", "-q", "-f", "origin", "HEAD:refs/heads/main")
+        self.change("Only text.\n", self.one / "skills/sim-factory/SKILL.md")
+        self.git(self.two, "fetch", "-q", "origin")
+        self.git(self.two, "checkout", "-q", "--detach", good)
+        fault = self.two / self.TARGET
+        fault.write_text(self.good.replace(self.FAULT, "pass"))
+        self.commit(self.two, {}, "Fault on the base")
+        self.git(self.two, "push", "-q", "origin", "HEAD:refs/heads/main")
+        self.assertEqual(self.round()["round"]["verdict"], "no_gain")
+
+    def test_round_is_reserved_before_the_measurement(self):
+        self.change(self.good)
+        test, seen = self, []
+
+        def measure(*args):
+            seen.append(1)
+            test.refused("round_active", test.round, "Another idea")
+            return {"verdict": "improved", "reason": "ok"}
+        with mock.patch.object(improve, "_benchmark", measure):
+            self.assertEqual(self.round()["round"]["verdict"], "improved")
+        self.assertEqual(len(seen), 1)
+
+    def test_failed_measurement_uses_a_round(self):
+        self.change(self.good)
+        with mock.patch.object(improve, "_benchmark", side_effect=queue.FactoryError("stopped")):
+            for name in ("First", "Second"):
+                with self.assertRaisesRegex(queue.FactoryError, "stopped"):
+                    self.round(name)
+        self.refused("stop_plateau", self.round, "Third")
+
+    def test_conflict_with_the_base_uses_a_round(self):
+        self.change(self.good)
+        self.git(self.two, "fetch", "-q", "origin")
+        self.git(self.two, "checkout", "-q", "--detach", "origin/main")
+        fault = self.two / self.TARGET
+        fault.write_text( self.good.replace(self.FAULT, "return None"))
+        self.commit(self.two, {}, "Conflict")
+        self.git(self.two, "push", "-q", "origin", "HEAD:refs/heads/main")
+        for name in ("First", "Second"):
+            self.refused("conflict", self.round, name)
+        self.refused("stop_plateau", self.round, "Third")
+
+    def test_lost_approval_or_moved_base_during_the_measurement_is_not_an_improvement(self):
+        self.change(self.good)
+
+        def lose_approval(*args):
+            self.snap["issues"][0]["labels"].append("status:blocked")
+            return {"verdict": "improved", "reason": "ok"}
+
+        def move(*args):
+            self.move_base({"other.md": "x"})
+            return {"verdict": "improved", "reason": "ok"}
+        with mock.patch.object(improve, "_benchmark", move):
+            self.assertEqual(self.round("First")["round"]["verdict"], "failed")
+        with mock.patch.object(improve, "_benchmark", lose_approval):
+            self.refused("status_label", self.round, "Second")
+
+    def test_rejected_hypothesis_returns_only_with_new_cases(self):
+        self.change(self.target.read_text() + "\n# No effect.\n")
+        self.round("First idea")
+        for number in (71, 72):
+            learn.log_event(self.one, {"at": "2030-01-01T12:00:00Z", "issue": number, "codes": ["path_conflict"]})
+        self.refused("idea_rejected", self.round, "First idea")
+        ideas = improve.read_ideas(self.store(), self.store().read())
+        self.assertFalse(improve.is_rejected(ideas, "path_conflict", "First idea", [(1, "")]))
+
+    def test_preview_runs_and_records_nothing(self):
+        self.change(self.good)
+        before = self.remote_tip(self.config["claimRef"])
+        self.assertIn("plan", self.round(apply=False))
+        self.assertEqual(self.remote_tip(self.config["claimRef"]), before)
+
+
+class LimitPolicyTests(unittest.TestCase):
+    def test_round_cap_applies_even_when_each_round_improves(self):
+        rounds = [{"verdict": "improved"}] * improve.MAX_ROUNDS
+        self.assertEqual(improve.decide(rounds[:-1]), "continue")
+        self.assertEqual(improve.decide(rounds), "stop_max_rounds")
+
+    def test_folder_names_that_lead_to_a_limit_are_limits(self):
+        """A symbolic link with one of these names can replace everything below it."""
+        for path in (".sim-factory", ".github", "skills", "skills/sim-factory", "skills/sim-factory/scripts", "tests",
+                     "skills/sim-factory/benchmark", "Skills/Sim-Factory/Scripts/factory_queue.py"):
+            self.assertTrue(improve.is_limit(path), path)
+        for path in ("skills/other/scripts/x.py", "README.md", "skills/sim-factory/SKILL.md",
+                     "skills/sim-factory/examples/dry_run.py", "tests/test_other.py"):
+            self.assertFalse(improve.is_limit(path), path)
+
+    def test_punctuation_does_not_make_a_new_hypothesis(self):
+        ideas = [{"idea": "x", "hypothesis": "Do A", "cases": [], "reason": "r"}]
+        self.assertTrue(improve.is_rejected(ideas, "x", "do: A.", []))
+
+    def test_any_rejected_idea_needs_two_new_cases(self):
+        ideas = [{"idea": "x", "hypothesis": "Do A", "cases": [[4, ""], [5, "tok"]], "reason": "r"}]
+        for cases, expected in (([(4, ""), (5, "tok"), (6, "")], True), ([(4, "late-token"), (5, "tok"), (6, "")], True),
+                                ([(4, ""), (6, ""), (7, "")], False)):
+            self.assertEqual(improve.is_rejected(ideas, "x", "do  a", cases), expected, cases)
+        self.assertFalse(improve.is_rejected(ideas, "x", "Do B", [(4, "")]))
+
+
+class FeedbackTests(GitFixture):
+    SECRET = ["example/service", "github.example.com", "factory-bot", "owner", "worker-a"]
+
+    def setUp(self):
+        super().setUp()
+        self.config = queue.check_config({**CONFIG, "feedback": {"enabled": True, "repo": "upstream/skills",
+                                                                 "host": "github.com"}})
+        for number in (41, 42):
+            learn.log_event(self.one, {"at": "2030-01-01T12:00:00Z", "command": "claim", "issue": number,
+                                       "subject": "worker-a", "codes": ["path_conflict"]})
+
+    def draft(self, what="Two workers waited.", **options):
+        values = {"kind": "feedback", "severity": "Small problem", "what": what, "expected": "Less waiting",
+                  "steps": "Claim two issues.", "private": self.SECRET, **options}
+        return feedback.draft(self.one, self.config, **values)
+
+    def test_report_has_each_heading_once_and_the_box_is_not_ticked(self):
+        text = self.draft()["text"]
+        self.assertEqual(re.findall(r"^### (.*)$", text, re.M), [
+            "Report format", "Skill", "Skill version or commit", "Severity", "What happened", "What you expected",
+            "Steps to reproduce", "Evidence", "Environment", "Related report", "Source ID", "Safety check"])
+        self.assertTrue(text.startswith("### Report format\n\nmy-skills-report/v1 feedback\n"))
+        self.assertIn("path_conflict: 2 separate cases", text)
+        self.assertIn("- [ ] I removed private code, names, logs and secrets.", text)
+
+    def test_evidence_is_never_empty_because_the_upstream_parser_needs_it(self):
+        text = feedback.draft(self.two, self.config, kind="bug", severity="Wrong result", what="a", expected="b",
+                              steps="c")["text"]
+        self.assertIn("### Evidence\n\nNo repeated refusal", text)
+
+    def test_private_values_are_removed(self):
+        home = str(Path.home())
+        text = self.draft(what=(
+            f"Repo Example/Service on github.example.com failed for @factory-bot and worker-a at {home}/x/y.ts "
+            "see https://intranet.example.net/a?b=c and mail me@example.org issue #41 commit "
+            f"{'ab12' * 10} token ghp_{'a' * 36} path src\\secret\\plan.ts `const key = 1`\n"
+            "```\nlet hidden = 2\n```\n### Skill\nother"))["text"]
+        for value in ("xample/", "github.example", "factory-bot", "worker-a", home, "y.ts", "intranet", "me@",
+                      "#41", "#42", "ab12", "ghp_", "plan.ts", "const key", "let hidden"):
+            self.assertNotIn(value, text)
+        self.assertEqual(text.count("### Skill\n"), 1)
+        self.assertIn("failed for", text)
+
+    def test_secrets_with_spaces_indented_code_and_bare_file_names_are_removed(self):
+        text = self.draft(what=(
+            'It failed with password: "two word phrase" and \'api_key\' = \'other long value\' in payroll.py and .env\n'
+            "\n    def login():\n        return \"DemoValue42\"\n\nThen it stopped."))["text"]
+        for value in ("word phrase", "long value", "payroll", ".env", "def login", "DemoValue42"):
+            self.assertNotIn(value, text)
+        self.assertIn("Then it stopped.", text)
+
+    def test_uncertain_end_of_a_secret_removes_more_and_not_less(self):
+        for secret in ('{"password": "prefix \\"quoted\\" HIDDEN"}', 'password: """two\n\nword HIDDEN"""',
+                       'password: "first line\nHIDDEN"', "DB_PASSWORD='a\n\nHIDDEN'", "client_secret = one HIDDEN",
+                       "Authorization: Bearer HIDDEN", 'token: "no end\n\nHIDDEN'):
+            self.assertNotIn("HIDDEN", self.draft(what=f"It failed. {secret}")["text"], secret)
+
+    def test_source_id_is_random_and_stable_for_one_clone(self):
+        first, second = (re.search(r"### Source ID\n\n([0-9a-f]{16})\n", self.draft()["text"])[1] for _ in "ab")
+        self.assertEqual(first, second)
+        shutil.rmtree(self.one / ".git/sim-factory")
+        self.assertNotIn(first, self.draft()["text"])
+
+    def test_nothing_is_sent_without_the_digest_of_the_exact_text(self):
+        sent = []
+        draft = self.draft()
+        for config, digest in ((self.config, "0" * 64), (queue.check_config(CONFIG), draft["digest"])):
+            with self.assertRaises(queue.FactoryError):
+                feedback.send(self.one, config, digest, run=lambda *a: sent.append(a))
+        Path(draft["file"]).write_text(draft["text"] + "extra")
+        with self.assertRaises(queue.FactoryError):
+            feedback.send(self.one, self.config, draft["digest"], run=lambda *a: sent.append(a))
+        self.assertEqual(sent, [])
+
+    def test_confirmed_text_is_sent_once_with_the_box_ticked(self):
+        sent = []
+
+        def run(args, data):
+            sent.append((args, data))
+            return type("Result", (), {"returncode": 0, "stdout": "https://github.com/upstream/skills/issues/9\n",
+                                       "stderr": ""})
+        draft = self.draft()
+        feedback.send(self.one, self.config, draft["digest"], run=run)
+        args, data = sent[0]
+        self.assertEqual(args[:4], ["issue", "create", "--repo", "github.com/upstream/skills"])
+        self.assertNotIn("--label", args)
+        self.assertEqual(data, draft["text"].replace("- [ ]", "- [X]"))
+        self.assertEqual(hashlib.sha256(data.encode()).hexdigest(), draft["digest"])
+        with self.assertRaises(queue.FactoryError):
+            feedback.send(self.one, self.config, draft["digest"], run=run)
+        self.assertEqual(len(sent), 1)
+
+    def test_two_senders_or_an_uncertain_failure_cannot_send_twice(self):
+        calls, draft = [], self.draft()
+
+        def run(args, data):
+            calls.append(1)
+            with self.assertRaises(queue.FactoryError):
+                feedback.send(self.one, self.config, draft["digest"], run=run)
+            return type("Result", (), {"returncode": 1, "stdout": "", "stderr": "timeout"})
+        with self.assertRaisesRegex(queue.FactoryError, "not known"):
+            feedback.send(self.one, self.config, draft["digest"], run=run)
+        with self.assertRaises(queue.FactoryError):
+            feedback.send(self.one, self.config, draft["digest"], run=run)
+        self.assertEqual(len(calls), 1)
+        with self.assertRaisesRegex(queue.FactoryError, "before"):
+            self.draft()
+
+    def test_feedback_is_off_by_default(self):
+        self.assertFalse(queue.check_config(CONFIG)["feedback"]["enabled"])
+
+
+if __name__ == "__main__":
+    unittest.main()
