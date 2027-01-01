@@ -1,0 +1,318 @@
+[
+  {
+    "id": "pause-label",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      },
+      {
+        "n": "@2",
+        "paths": [
+          "@root/two/"
+        ]
+      },
+      {
+        "n": "@3",
+        "labels": [
+          "sim-factory:pause",
+          "tracking-only"
+        ],
+        "approved": false
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "select",
+        "exit": 3,
+        "selected": null,
+        "is": {
+          "stops.0.code": "paused"
+        }
+      }
+    ]
+  },
+  {
+    "id": "merged-elsewhere",
+    "issues": [
+      {
+        "n": "@1"
+      },
+      {
+        "n": "@2",
+        "after": [
+          "@1"
+        ]
+      },
+      {
+        "n": "@3",
+        "paths": [
+          "@root/three/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "issue": "@1",
+        "set": {
+          "state": "CLOSED",
+          "pullRequests": [
+            {
+              "number": 90,
+              "state": "MERGED",
+              "base": "side",
+              "head": "x",
+              "mergedAt": "2026-01-06T00:00:00Z"
+            }
+          ]
+        }
+      },
+      {
+        "as": "@a",
+        "run": "select",
+        "selected": "@3",
+        "why": {
+          "@2": "dependency_not_merged"
+        }
+      }
+    ]
+  },
+  {
+    "id": "unlisted-approver",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      },
+      {
+        "n": "@3",
+        "paths": [
+          "@root/three/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "issue": "@1",
+        "set": {
+          "approval": {
+            "actor": "@b",
+            "at": "2026-01-05T00:00:00Z"
+          }
+        }
+      },
+      {
+        "as": "@a",
+        "run": "select",
+        "selected": "@3",
+        "why": {
+          "@1": "approver_unknown"
+        }
+      }
+    ]
+  },
+  {
+    "id": "resume",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@b",
+        "run": "claim @1 --owner @b --take-over $token:@1 --apply",
+        "hours": 3,
+        "is": {
+          "claim.checkpoint.commit": "$head:@1",
+          "claim.branch": "$branch:@1"
+        }
+      }
+    ]
+  },
+  {
+    "id": "early-take-over",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@b",
+        "run": "claim @1 --owner @b --take-over $token:@1 --apply",
+        "exit": 3,
+        "refused": "claimed"
+      }
+    ]
+  },
+  {
+    "id": "newer-commit",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "receipt @1 --owner @a --token $token:@1  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "2"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "record-review @1 --commit $head:@1 --reviewer @c --verdict approve --report $report --apply"
+      },
+      {
+        "as": "@a",
+        "run": "release @1 --owner @a --token $token:@1 --outcome review --apply"
+      },
+      {
+        "pull": "@1"
+      },
+      {
+        "as": "@a",
+        "run": "review @1 --pr $pull:@1",
+        "exit": 3,
+        "blockers": [
+          "receipt_missing"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "own-review",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "record-review @1 --commit $head:@1 --reviewer @a --verdict approve --report $report --apply",
+        "exit": 3,
+        "refused": "not_independent"
+      }
+    ]
+  },
+  {
+    "id": "complete-path",
+    "issues": [
+      {
+        "n": "@1",
+        "paths": [
+          "@root/one/"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "claim @1 --owner @a  --apply"
+      },
+      {
+        "as": "@a",
+        "commit": {
+          "@root/one/a.txt": "1"
+        }
+      },
+      {
+        "as": "@a",
+        "run": "checkpoint @1 --owner @a --token $token:@1 --commit HEAD --apply"
+      },
+      {
+        "as": "@a",
+        "run": "receipt @1 --owner @a --token $token:@1  --apply"
+      },
+      {
+        "as": "@a",
+        "run": "record-review @1 --commit $head:@1 --reviewer @c --verdict approve --report $report --apply"
+      },
+      {
+        "as": "@a",
+        "run": "release @1 --owner @a --token $token:@1 --outcome review --apply"
+      },
+      {
+        "pull": "@1"
+      },
+      {
+        "as": "@a",
+        "run": "review @1 --pr $pull:@1",
+        "ready": true
+      }
+    ]
+  }
+]

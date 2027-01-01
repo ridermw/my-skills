@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "host": "github.example.com",
+  "repo": "example/docs-site",
+  "account": "docs-bot",
+  "base": "trunk",
+  "approvers": [
+    "docs-lead"
+  ],
+  "approvalRule": "comment",
+  "claimRef": "refs/heads/coordination/claims",
+  "branchPrefix": "work/",
+  "leaseMinutes": 30,
+  "linkKeyword": "Report",
+  "labels": {
+    "approved": "ready",
+    "stop": [
+      "on hold"
+    ],
+    "tracking": "epic",
+    "pause": "freeze",
+    "priority": [
+      "urgent",
+      "soon"
+    ],
+    "requirementPrefix": "needs-",
+    "humanGates": [
+      "needs-legal"
+    ]
+  },
+  "requiredKinds": [
+    "links"
+  ],
+  "checks": [
+    {
+      "name": "links",
+      "kind": "links",
+      "command": [
+        "sh",
+        "check_links.sh"
+      ],
+      "timeoutSeconds": 60
+    }
+  ]
+}

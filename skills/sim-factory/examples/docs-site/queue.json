@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "repo": "example/docs-site",
+  "complete": true,
+  "permissions": {
+    "write": true
+  },
+  "issues": [
+    {
+      "number": 1,
+      "title": "Explain the install steps",
+      "body": "Explain the install steps.\n\n```sim-factory\npaths: pages/install.md\n```",
+      "state": "OPEN",
+      "stateReason": null,
+      "labels": [
+        "soon"
+      ],
+      "assignees": [],
+      "editedAt": null,
+      "approval": null,
+      "approvedRevisions": [
+        {
+          "actor": "docs-lead",
+          "revision": "7adb9f089bcbe91724ae808ffc0c9772159208f0dd6c4655f67bbbd95c5cecbe",
+          "at": "2026-01-05T09:00:00Z"
+        }
+      ],
+      "blockedBy": [],
+      "pullRequests": []
+    },
+    {
+      "number": 2,
+      "title": "Add a search page",
+      "body": "Add a search page.\n\n```sim-factory\npaths: pages/search.md\ndepends-on: #1\n```",
+      "state": "OPEN",
+      "stateReason": null,
+      "labels": [
+        "soon"
+      ],
+      "assignees": [],
+      "editedAt": null,
+      "approval": null,
+      "approvedRevisions": [
+        {
+          "actor": "docs-lead",
+          "revision": "f020b13d8c4c684f0c0577f21b16b8c996e71f84a907b0c348fa487bee7ec67a",
+          "at": "2026-01-05T09:00:00Z"
+        }
+      ],
+      "blockedBy": [],
+      "pullRequests": []
+    },
+    {
+      "number": 3,
+      "title": "Correct the home page",
+      "body": "Correct the home page.\n\n```sim-factory\npaths: pages/index.md\n```",
+      "state": "OPEN",
+      "stateReason": null,
+      "labels": [
+        "urgent",
+        "on hold"
+      ],
+      "assignees": [],
+      "editedAt": null,
+      "approval": null,
+      "approvedRevisions": [
+        {
+          "actor": "docs-lead",
+          "revision": "72b9779cb74582bdef283496a6103480b65158273dab221603eb04da4ae56a44",
+          "at": "2026-01-05T09:00:00Z"
+        }
+      ],
+      "blockedBy": [],
+      "pullRequests": []
+    }
+  ],
+  "pulls": []
+}

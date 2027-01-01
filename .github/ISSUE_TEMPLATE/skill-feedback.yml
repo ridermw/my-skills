@@ -28,6 +28,7 @@ body:
         - plan-mega-review
         - project-room
         - project-room-browser
+        - sim-factory
         - skills-sync
         - sync-repos
         - repository

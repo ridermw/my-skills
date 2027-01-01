@@ -10,6 +10,23 @@ All notable changes to the skills in this repo.
   one comment. A weekly Action ranks open reports and checks whether a problem
   returned after its fix. Approval is a comment with the hash of the exact issue
   text, so a changed issue needs a new approval. See `CONTRIBUTING.md`.
+- **`sim-factory`** — moves approved GitHub issues to reviewed pull requests
+  without two workers on the same job. `select` explains the next issue.
+  `claim` gives one worker an exclusive, expiring claim on one issue revision
+  and its paths, stored in one Git ref that changes only by compare-and-swap.
+  `checkpoint` moves the work branch and the claim in one atomic push, so a
+  replaced worker cannot write. `receipt` runs the configured commands on the
+  commit merged with its base. `review` reports ready or lists the blockers.
+  A person merges. Two example projects run the full path offline.
+- **`sim-factory` improvement loop** — `learn` proposes a few ideas from repeated
+  failures, with evidence and a hypothesis. `benchmark` runs fixed scenarios, which
+  include the past faults, and a held-out group with new values for each run.
+  `improve` measures one change with the scoring of the base version, keeps
+  rejected ideas, and stops after three rounds or two rounds without an
+  improvement. It reports `needs_person` for a change to any file,
+  except documents, examples and other skills, that the approved issue does not
+  name exactly. `feedback` drafts a report without private
+  details and sends it only after a person confirms the exact text.
 
 ### Changed
 - **`adversarial-review`** — replaced separate mode/rigor choices with one
