@@ -61,8 +61,8 @@ def format_time(value: datetime) -> str:
 
 
 def check_ref(name: Any, field: str) -> str:
-    if (not isinstance(name, str) or not REF_RE.fullmatch(name) or ".." in name or "//" in name
-            or name.endswith(("/", ".", ".lock"))):
+    if (not isinstance(name, str) or not REF_RE.fullmatch(name) or ".." in name
+            or any(not part or part.startswith(".") or part.endswith((".", ".lock")) for part in name.split("/"))):
         raise FactoryError(f"{field}: {name!r} is not a safe branch or ref name")
     return name
 
@@ -319,6 +319,13 @@ def _dependency_problem(number: int | str, by_number: dict[int, Any], config: di
     return None
 
 
+def dependency_problems(issue: dict[str, Any], by_number: dict[int, Any],
+                        config: dict[str, Any]) -> list[dict[str, str]]:
+    """Check the declared prerequisites and the native GitHub relations."""
+    numbers = dict.fromkeys([*declaration(issue)["dependsOn"], *issue["blockedBy"]])
+    return [problem for problem in (_dependency_problem(n, by_number, config) for n in numbers) if problem]
+
+
 def claim_problem(claim: dict[str, Any] | None, now: datetime) -> dict[str, str] | None:
     if not claim or claim["state"] == "released":
         return None
@@ -368,10 +375,7 @@ def issue_problems(item: dict[str, Any], by_number: dict[int, Any], config: dict
         return found + [reason("invalid_declaration", str(exc))]
     if config["undeclaredPaths"] == "refuse" and not declared["declared"]:
         found.append(reason("paths_missing", "the issue does not declare the paths that it owns"))
-    for dependency in dict.fromkeys([*declared["dependsOn"], *item["blockedBy"]]):
-        problem = _dependency_problem(dependency, by_number, config)
-        if problem:
-            found.append(problem)
+    found += dependency_problems(item, by_number, config)
     prefix = labels["requirementPrefix"]
     for name in item["labels"]:
         needed = name[len(prefix):]

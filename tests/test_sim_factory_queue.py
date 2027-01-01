@@ -262,7 +262,7 @@ class RevisionTests(unittest.TestCase):
 
 class ConfigTests(unittest.TestCase):
     def test_config_errors_name_the_field(self):
-        for change in ({"approvers": []}, {"host": "https://x/"}, {"repo": "x"}, {"schema": 2},
+        for change in ({"approvers": []}, {"base": "team/.hidden"}, {"base": "team.lock/x"}, {"host": "https://x/"}, {"repo": "x"}, {"schema": 2},
                        {"base": "-x"}, {"unknownKey": 1}, {"approvalRule": "anyone"},
                        {"dependencyRule": "maybe"}, {"branchPrefix": "../"}, {"requiredKinds": ["test"], "checks": []},
                        {"linkKeyword": "a b"}):
@@ -271,7 +271,8 @@ class ConfigTests(unittest.TestCase):
 
     def test_claim_ref_cannot_be_the_base_a_tag_or_a_work_branch(self):
         for ref in ("refs/heads/main", "refs/tags/x", "refs/pull/1/head", "refs/remotes/o/x", "main",
-                    "refs/heads/sim-factory/issue-1-1", "refs/heads/sim-factory"):
+                    "refs/heads/sim-factory/issue-1-1", "refs/heads/sim-factory", "refs/heads/team.lock/claims",
+                    "refs/heads/.hidden/claims", "refs/heads/a./claims"):
             with self.assertRaisesRegex(queue.FactoryError, "claimRef"):
                 queue.check_config({**CONFIG, "claimRef": ref})
         for change in ({"branchPrefix": "main/"}, {"claimRef": "refs/heads/main/claims"},

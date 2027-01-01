@@ -51,7 +51,8 @@ factory select
 ```
 
 1. Read `.sim-factory/config.json`. Change the label names, approvers and checks to agree with your
-   project. See [reference.md](reference.md) for each field. Commit this file to the base branch.
+   project. See [reference.md](reference.md) for each field. Commit this file to the base branch. All
+   commands use the copy on that branch.
 2. Correct each fault that `doctor` shows. It tests the host, account, clock and permission before any
    work starts.
 3. Create the labels that the config names. The default approval label is `status:approved`.

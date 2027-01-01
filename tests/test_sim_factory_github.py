@@ -144,6 +144,16 @@ class ReaderTests(unittest.TestCase):
         snap = github.GitHub(queue.check_config(CONFIG), Old([item])).read_queue()
         self.assertEqual(snap["issues"][0]["blockedBy"], [])
 
+    def test_other_error_that_contains_the_field_name_does_not_remove_prerequisites(self):
+        calls = []
+
+        def run(args, data):
+            calls.append(data)
+            return FakeGh.reply("", 1, "HTTP 502 for owner/blockedBy")
+        with self.assertRaisesRegex(queue.FactoryError, "502"):
+            github.GitHub(queue.check_config(CONFIG), run).read_queue()
+        self.assertEqual(len(calls), 1)
+
     def test_api_error_is_not_an_empty_queue(self):
         reader = github.GitHub(queue.check_config(CONFIG), lambda *a: FakeGh.reply("", 1, "HTTP 502"))
         with self.assertRaisesRegex(queue.FactoryError, "502"):

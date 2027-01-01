@@ -78,7 +78,7 @@ def _combined_problems(store: ClaimStore, held: dict[str, Any], receipt: dict[st
 
 def review(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], read_pull: Callable[[], dict[str, Any]],
            config: dict[str, Any], number: int, *, now: Callable[[], datetime], rerun: bool = False,
-           config_path: str | None = None) -> dict[str, Any]:
+           config_path: str | None = None, config_commit: str | None = None) -> dict[str, Any]:
     ledger, snapshot, pull = store.read(), read_queue(), read_pull()
     held = ledger.data["claims"].get(str(number))
     item = claims.find_issue(snapshot, number)
@@ -87,6 +87,15 @@ def review(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], read_pul
     if snapshot.get("complete") is not True:
         blockers.append(reason("snapshot_incomplete", "the queue was not read completely"))
     notes, branch_tip = [], None
+
+    def prerequisites(queue_now: dict[str, Any]) -> list[dict[str, str]]:
+        try:
+            return queue.dependency_problems(item, queue.index_issues(queue_now)[0], config)
+        except queue.FactoryError as exc:
+            return [reason("invalid_declaration", str(exc))]
+
+    waiting = prerequisites(snapshot)
+    blockers += waiting
     if not held or held["state"] == "released":
         blockers.append(reason("claim_missing", f"no worker claimed #{number} with this tool"))
     else:
@@ -140,7 +149,8 @@ def review(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], read_pul
         notes.append(reason("human_gate", f"a person must accept: {', '.join(gates)}"))
     pull_again, snapshot_again = read_pull(), read_queue()
     if (pull_again != pull or snapshot_again.get("complete") != snapshot.get("complete")
-            or claims.find_issue(snapshot_again, number) != item
+            or claims.find_issue(snapshot_again, number) != item or prerequisites(snapshot_again) != waiting
+            or (config_commit and config_commit != base_before)
             or (branch_tip and remote_tip(store.repo, store.remote, receipts.heads(held["branch"])) != branch_tip)
             or store.read().oid != ledger.oid
             or remote_tip(store.repo, store.remote, receipts.heads(config["base"])) != base_before):

@@ -85,6 +85,12 @@ def read_login(host: str) -> str:
     return result.stdout.strip()
 
 
+class QueryError(FactoryError):
+    def __init__(self, message: str, details: list[str]):
+        super().__init__(message)
+        self.details = details
+
+
 class GitHub:
     def __init__(self, config: dict[str, Any],
                  run: Callable[[list[str], str | None], subprocess.CompletedProcess] = run_gh):
@@ -108,9 +114,9 @@ class GitHub:
         except ValueError:
             answer = {}
         if result.returncode or answer.get("errors") or not (answer.get("data") or {}).get("repository"):
-            detail = "; ".join(e.get("message", "") for e in answer.get("errors") or []) or result.stderr.strip()
-            raise FactoryError(f"Cannot read {self.config['repo']} on {self.config['host']}: "
-                               f"{detail[-500:] or 'the repository is not visible to this account'}")
+            details = [str(e.get("message", "")) for e in answer.get("errors") or []]
+            detail = "; ".join(details) or result.stderr.strip() or "the repository is not visible to this account"
+            raise QueryError(f"Cannot read {self.config['repo']} on {self.config['host']}: {detail[-500:]}", details)
         return answer["data"]["repository"]
 
     def check_account(self, now: datetime) -> dict[str, str]:
@@ -173,8 +179,9 @@ class GitHub:
         while True:
             try:
                 page = self._query(query, after=after, comments=comments)
-            except FactoryError as exc:
-                if "blockedBy" not in str(exc) or query is not QUEUE_QUERY:
+            except QueryError as exc:
+                absent = exc.details and all(d.startswith("Field 'blockedBy' doesn't exist") for d in exc.details)
+                if not absent or query is not QUEUE_QUERY:
                     raise
                 query = QUEUE_QUERY.replace(BLOCKED_BY, "")  # This server has no issue dependencies.
                 continue

@@ -225,7 +225,8 @@ def new_evidence_folder(repo: Path, number: int, commit: str) -> Path:
 
 def record(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], config: dict[str, Any], number: int, *,
            owner: str, token: str, now: Callable[[], datetime], base: str | None = None, combine_with: Any = (),
-           cost: dict[str, Any] | None = None, apply: bool = True) -> dict[str, Any]:
+           cost: dict[str, Any] | None = None, config_commit: str | None = None,
+           apply: bool = True) -> dict[str, Any]:
     """Run the configured checks on the combined result and record what occurred.
 
     `combine_with` adds separate runs with other open branches. They give an early warning. They are not
@@ -238,6 +239,8 @@ def record(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], config: 
         raise Refused("no_commit", "record a commit with checkpoint before the checks")
     ensure_commit(store, held["branch"], head)
     bases = resolve_bases(store, store.read(), config, base or config["base"])
+    if config_commit and bases[-1]["commit"] != config_commit:
+        raise Refused("base_moved", f"{config['base']} changed after the config was read. Run receipt again.")
     combined = combine(store.repo, head, bases)
     if not apply:
         return {"plan": {"commit": head, "bases": bases, "combinedTree": tree_of(store.repo, combined),

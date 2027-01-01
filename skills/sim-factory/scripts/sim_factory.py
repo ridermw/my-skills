@@ -46,8 +46,7 @@ class Context:
         self.config = None
         if args.cmd == "init":
             return
-        self.config = check_config(load_json(self.config_file))
-        self.store = claims.ClaimStore(self.repo, self.config["remote"], self.config["claimRef"])
+        self.config, self.config_commit = check_config(load_json(self.config_file)), None
         self.queue = getattr(args, "queue", None)
         self.reader = github.GitHub(self.config)
         local = git.is_local_remote(self.repo, self.config["remote"])
@@ -59,6 +58,29 @@ class Context:
         if args.cmd != "doctor" and (needs_github or (writes and not local)):
             github.check_remote(self.repo, self.config)
             self.reader.check_account(self.now())
+        if args.cmd != "doctor":
+            self.use_base_config()
+        self.store = claims.ClaimStore(self.repo, self.config["remote"], self.config["claimRef"])
+
+    def use_base_config(self) -> str:
+        """Use the config on the base branch. A work branch can have an old copy, or a copy that it changed."""
+        if self.args.config:
+            return "the file that --config names"
+        base = receipts.base_tip(claims.ClaimStore(self.repo, self.config["remote"], ""), self.config["base"])
+        name = f"{base['commit']}:{CONFIG_NAME}"
+        if git.run_git(self.repo, "cat-file", "-e", name).returncode:
+            return "only the local file. Commit it to the base branch, so that all workers use the same rules"
+        try:
+            found = check_config(json.loads(git.git(self.repo, "show", name)))
+        except ValueError as exc:
+            raise FactoryError(f"{CONFIG_NAME} on {base['ref']} is not valid JSON: {exc}") from exc
+        for field in ("host", "repo", "base"):
+            if found[field] != self.config[field]:
+                raise FactoryError(f"{field} is {self.config[field]!r} in the local config, but {found[field]!r} on "
+                                   f"branch {base['ref']}. Correct the local file")
+        self.config, self.config_commit = {**found, "remote": self.config["remote"]}, base["commit"]
+        self.reader = github.GitHub(self.config)
+        return f"{CONFIG_NAME} on {base['ref']}"
 
     def read_queue(self) -> dict[str, Any]:
         value = load_json(Path(self.queue)) if self.queue else self.reader.read_queue()
@@ -122,7 +144,7 @@ def cmd_receipt(ctx: Context) -> int:
         raise FactoryError("Give --cost and --cost-unit together, or give neither if the cost is not known")
     cost = None if args.cost is None else {"amount": args.cost, "unit": args.cost_unit}
     result = receipts.record(ctx.store, ctx.read_queue, ctx.config, args.issue, owner=args.owner, token=args.token,
-                             now=ctx.now, base=args.base, combine_with=args.combine_with, cost=cost,
+                             now=ctx.now, base=args.base, combine_with=args.combine_with, cost=cost, config_commit=ctx.config_commit,
                              apply=args.apply)
     show({"applied": args.apply, **result})
     if not args.apply:
@@ -148,7 +170,7 @@ def cmd_review(ctx: Context) -> int:
     if ctx.config_file.is_relative_to(ctx.repo.resolve()):
         config_path = ctx.config_file.relative_to(ctx.repo.resolve()).as_posix()
     result = reviews.review(ctx.store, ctx.read_queue, ctx.read_pull, ctx.config, ctx.args.issue, now=ctx.now,
-                            rerun=ctx.args.rerun, config_path=config_path)
+                            rerun=ctx.args.rerun, config_path=config_path, config_commit=ctx.config_commit)
     show(result)
     return EXIT_OK if result["ready"] else EXIT_REFUSED
 
@@ -209,6 +231,7 @@ def cmd_doctor(ctx: Context) -> int:
         check("permission", permission)
         results.append({"name": "actions", "ok": True, "detail": ctx.reader.actions_state() +
                         ". Local receipts do not need Actions."})
+    check("config", ctx.use_base_config)
     check("claims", lambda: f"{len(ctx.store.read().data['claims'])} claims in {config['claimRef']}")
     check("checks", lambda: receipts.require_checks(config))
     show({"ok": all(r["ok"] for r in results), "checks": results})

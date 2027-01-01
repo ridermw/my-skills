@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 import unittest
 
@@ -142,6 +143,37 @@ class RecordTests(ReceiptFixture):
         self.snap["issues"][0].update(title=text, body=text)
         self.receipt(self.work(), base=None)
         self.assertFalse(marker.exists())
+
+
+class BaseConfigTests(ReceiptFixture):
+    """A work branch can have an older or a changed copy of the config."""
+
+    def test_config_comes_from_the_base_branch(self):
+        held = self.work()
+        source = self.write_json("queue.json", self.snap)
+        weak = {**CONFIG, "requiredKinds": [], "checks": CONFIG["checks"][:1]}
+        local = self.one / ".sim-factory/config.json"
+        local.parent.mkdir()
+        local.write_text(json.dumps(weak))
+        plan = ("receipt", 4, "--owner", held["owner"], "--token", held["token"], "--queue", source)
+        self.assertEqual(len(self.cli(*plan, code=0)["plan"]["checks"]), 1)
+        self.move_base({".sim-factory/config.json": json.dumps(CONFIG)})
+        self.assertEqual(len(self.cli(*plan)["plan"]["checks"]), 3)
+
+    def test_receipt_with_a_config_from_an_older_base_is_refused(self):
+        held = self.work()
+        self.refused("base_moved", self.receipt, held, config_commit="0" * 40)
+        self.receipt(held, config_commit=self.remote_tip("refs/heads/main"))
+
+    def test_local_config_for_another_base_is_an_error(self):
+        source = self.write_json("queue.json", self.snap)
+        self.git(self.two, "push", "-q", "origin", "HEAD:refs/heads/other")
+        self.move_base({".sim-factory/config.json": json.dumps(CONFIG)})
+        self.git(self.two, "push", "-q", "origin", "HEAD:refs/heads/other")
+        local = self.one / ".sim-factory/config.json"
+        local.parent.mkdir()
+        local.write_text(json.dumps({**CONFIG, "base": "other"}))
+        self.assertIn("base", self.cli("select", "--queue", source, code=1))
 
 
 class CombinedResultTests(ReceiptFixture):

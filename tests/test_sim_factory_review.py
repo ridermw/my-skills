@@ -93,6 +93,23 @@ class BlockerTests(ReviewFixture):
         self.snap["issues"][0] = issue(4, approved=False)
         self.assertEqual(self.blockers(self.held, self.good), ["not_approved"])
 
+    def test_prerequisite_that_is_added_or_reopened_after_the_claim_is_a_blocker(self):
+        self.snap["issues"][0]["blockedBy"] = [5]
+        self.assertEqual(self.blockers(self.held, self.good), ["dependency_open"])
+        other = self.snap["issues"][1]
+        done = {"state": "CLOSED", "pullRequests": [{"number": 9, "state": "MERGED", "base": "main"}]}
+        reopened = {**other, "state": "OPEN"}
+        other.update(done)
+        self.assertEqual(self.blockers(self.held, self.good), [])
+        reads = iter([copy.deepcopy(self.snap), {**self.snap, "issues": [self.snap["issues"][0], reopened]}])
+        result = reviews.review(self.store(), lambda: next(reads), lambda: self.good, self.config, 4, now=lambda: NOW)
+        self.assertEqual([b["code"] for b in result["blockers"]], ["changed_during_review"])
+
+    def test_config_from_an_older_base_is_a_blocker(self):
+        tip = self.remote_tip("refs/heads/main")
+        self.assertEqual(self.blockers(self.held, self.good, config_commit=tip), [])
+        self.assertEqual(self.blockers(self.held, self.good, config_commit="0" * 40), ["changed_during_review"])
+
     def test_direct_push_to_the_work_branch_is_a_blocker(self):
         rogue = self.commit(self.one, {"src/m4/a.ts": "rogue\n"})
         self.git(self.one, "push", "-q", "origin", f"{rogue}:refs/heads/{self.held['branch']}")

@@ -48,7 +48,8 @@ class ExampleTests(unittest.TestCase):
             pages.mkdir()
             page = pages / "index.md"
             for text, code in (("[a](index.md) [b](index.md)", 0), ("[a](absent.md) [b](index.md)", 1),
-                               ("[a](index.md) [b](absent.md)", 1), ("[a](https://example.com/absent.md)", 0)):
+                               ("[a](index.md) [b](absent.md)", 1), ("[a](absent.md#part)", 1),
+                               ("[a](index.md#part)", 0), ("[a](https://example.com/absent.md)", 0)):
                 page.write_text(text + "\n")
                 result = subprocess.run(["sh", str(script)], cwd=folder, capture_output=True)
                 self.assertEqual(result.returncode, code, text)
