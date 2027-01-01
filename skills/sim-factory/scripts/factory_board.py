@@ -54,8 +54,22 @@ def _span(value: timedelta) -> str:
 # Claims and pull requests
 # ---------------------------------------------------------------------------
 
-def _claim_pull(held: dict[str, Any], pulls: list[dict[str, Any]]) -> dict[str, Any] | None:
-    return next((p for p in pulls if p["headBranch"] == held["branch"] and not p["crossRepo"]), None)
+def _claim_pulls(held: dict[str, Any], pulls: list[dict[str, Any]], base: str) -> list[dict[str, Any]]:
+    """A branch can have one pull request for each base. The first one is for the configured base, if it exists."""
+    found = [p for p in pulls if p["headBranch"] == held["branch"] and not p["crossRepo"]]
+    return sorted(found, key=lambda p: p["baseBranch"] != base)
+
+
+def _with_open_pulls(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Add each open pull request to its issues. The queue was read earlier, so its facts can be old."""
+    issues = []
+    for item in snapshot["issues"]:
+        new = [{"number": p["number"], "state": "OPEN", "base": p["baseBranch"], "head": p["headBranch"],
+                "mergedAt": None} for p in snapshot.get("pulls", []) if item["number"] in p["closes"]]
+        numbers = {p["number"] for p in new}
+        old = [p for p in item["pullRequests"] if p["number"] not in numbers or not queue.is_local(p)]
+        issues.append({**item, "pullRequests": [*old, *new]})
+    return {**snapshot, "issues": issues}
 
 
 def _live(records: dict[str, Any], by_number: dict[int, Any]) -> dict[int, dict[str, Any]]:
@@ -89,19 +103,20 @@ def collect(store: ClaimStore, config: dict[str, Any], snapshot: dict[str, Any],
                 found = receipts.problems(store, receipt, held, config) if receipt else []
                 results[number] = {"ready": False, "problems": [p["message"] for p in found]}
                 continue
-            pull = _claim_pull(held, pulls)
+            pull = next(iter(_claim_pulls(held, pulls, config["base"])), None)
             if pull is None:
                 problem = "it is submitted for review, but no open pull request uses its branch"
                 results[number] = {"ready": False, "problems": [problem]}
                 continue
             fresh = read_pull(pull["number"]) if read_pull else pull
             pulls[pulls.index(pull)] = {**pull, **fresh}
+            results[number] = {"pull": pull["number"]}
             answer = reviews.review(
                 store, _twice(snapshot, read_queue), _twice(fresh, read_pull and partial(read_pull, pull["number"])),
                 config, number, now=lambda: now, config_path=config_path, config_commit=config_commit)
-            results[number] = {"ready": answer["ready"], "problems": [b["message"] for b in answer["blockers"]]}
+            results[number].update(ready=answer["ready"], problems=[b["message"] for b in answer["blockers"]])
         except FactoryError as exc:
-            results[number] = {"ready": False, "problems": [f"it could not be checked: {exc}"]}
+            results.setdefault(number, {}).update(ready=False, problems=[f"it could not be checked: {exc}"])
     return build({**snapshot, "pulls": pulls}, config, records, results, now=now, **options)
 
 
@@ -271,6 +286,7 @@ def build(snapshot: dict[str, Any], config: dict[str, Any], records: dict[str, A
           results: dict[int, dict[str, Any]], *, now: datetime, capabilities: Any = (), connected: bool = True,
           unreadable: str | None = None, notices: Any = ()) -> dict[str, Any]:
     """Turn the facts into the sections of the board. This function reads and writes nothing."""
+    snapshot = _with_open_pulls(snapshot)
     by_number, _ = queue.index_issues(snapshot)
     decision = queue.decide(snapshot, config, records or {}, capabilities, now)
     live, pulls = _live(records or {}, by_number), snapshot.get("pulls", [])
@@ -284,12 +300,14 @@ def build(snapshot: dict[str, Any], config: dict[str, Any], records: dict[str, A
 
     linked: dict[int, list[dict[str, Any]]] = {}
     of_claim: dict[int, int] = {}
+    reviewed: dict[int, dict[str, Any]] = {}  # The pull request that the result of a claim is about.
     for pull in pulls:
         for number in pull["closes"]:
             linked.setdefault(number, []).append(pull)
     for number, held in live.items():
-        pull = _claim_pull(held, pulls)
-        if pull:
+        for pull in _claim_pulls(held, pulls, config["base"]):
+            if results.get(number, {}).get("pull", pull["number"]) == pull["number"]:
+                reviewed.setdefault(number, pull)
             of_claim[pull["number"]] = number
             if pull not in linked.setdefault(number, []):
                 linked[number].append(pull)
@@ -317,7 +335,7 @@ def build(snapshot: dict[str, Any], config: dict[str, Any], records: dict[str, A
         submitted = owner is not None and live[owner]["state"] == "in_review"
         ready = not faults and not waits
         if owner is not None:
-            ready = ready and submitted and results.get(owner, {}).get("ready") is True
+            ready = ready and submitted and reviewed.get(owner) is pull and results.get(owner, {}).get("ready") is True
         refused = submitted and not ready and not faults
         text = ["ready"] if ready else _join([*([["not ready"]] if refused else []), *faults, *waits]) or ["open"]
         states[pull["number"]] = {"link": link, "text": text,
@@ -332,12 +350,12 @@ def build(snapshot: dict[str, Any], config: dict[str, Any], records: dict[str, A
             needs["merge"].append(row(link, title, [text]))
         elif only_review and owner is None:
             needs["gate"].append(row(link, title, ["Needs a review on GitHub"]))
-        elif faults and not submitted:
+        elif faults and not (submitted and reviewed.get(owner) is pull):
             problem(link, title, _join(faults))
 
     for number, held in sorted(live.items()):
         item = by_number.get(number, {"title": "", "number": number})
-        pull = next((p for p in pulls if of_claim.get(p["number"]) == number), None)
+        pull = reviewed.get(number)
         link, title = Link("issue", number), item["title"]
         if held["state"] == "active" and now >= parse_time(held["expiresAt"]):
             problem(link, title, ["the claim of ", Raw(held["owner"]),
@@ -377,7 +395,7 @@ def build(snapshot: dict[str, Any], config: dict[str, Any], records: dict[str, A
         # A worker with a claim cannot continue after a change of the text. Work outside the tool can.
         if approval is not None and (held or column not in ("progress", "verifying")):
             needs["approve"].append(row(link, item["title"], approval))
-        elif gates and not codes & set(OPEN_DEPENDENCY):
+        elif gates and column != "none" and not codes & set(OPEN_DEPENDENCY):
             needs["gate"].append(row(link, item["title"], ["Needs a person: ", Raw(", ".join(gates))]))
         if entry["decision"] != "recommend" and column not in ("progress", "verifying"):
             waiting.append(row(link, item["title"], _short(entry, column, connected)))

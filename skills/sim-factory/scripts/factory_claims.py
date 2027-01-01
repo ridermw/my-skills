@@ -52,6 +52,23 @@ class Change(NamedTuple):
     still_valid: Callable[[], None] | None = None  # raises Refused if the lease ended; runs just before the push
 
 
+CLAIM_STATES = ("active", "in_review", "released")
+
+
+def _check_claim(key: str, claim: dict[str, Any]) -> None:
+    """Refuse an incomplete claim, because each command uses these fields."""
+    texts = ("owner", "token", "revision", "branch")
+    lists = ("paths", "workers", "accounts")
+    valid = (claim["issue"] == int(key) and claim["state"] in CLAIM_STATES
+             and all(isinstance(claim[name], str) for name in texts)
+             and all(isinstance(claim[name], list) and all(isinstance(v, str) for v in claim[name]) for name in lists)
+             and isinstance(claim["head"], (str, type(None)))
+             and isinstance(claim["checkpoint"], (dict, type(None))))
+    if not valid:
+        raise ValueError("a field has an incorrect value")
+    parse_time(claim["expiresAt"])
+
+
 class ClaimStore:
     def __init__(self, repo: Path, remote: str, ref: str, before_create: Callable[[], None] | None = None):
         self.repo, self.remote, self.ref, self.before_create = Path(repo), remote, ref, before_create
@@ -62,12 +79,16 @@ class ClaimStore:
         oid = fetch_ref(self.repo, self.remote, self.ref)
         try:
             data = json.loads(git(self.repo, "show", f"{oid}:{LEDGER_FILE}"))
-            valid = (data["schema"] == 1 and type(data["nextToken"]) is int
-                     and all(int(key) == claim["issue"] for key, claim in data["claims"].items()))
+            valid, held = data["schema"] == 1 and type(data["nextToken"]) is int, list(data["claims"].items())
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise FactoryError(f"The claim record at {self.ref} is damaged: {exc}") from exc
         if not valid:
             raise FactoryError(f"The claim record at {self.ref} has an unknown format")
+        for key, claim in held:
+            try:
+                _check_claim(key, claim)
+            except (FactoryError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                raise FactoryError(f"The claim of #{key} at {self.ref} is damaged: {exc}") from exc
         return Ledger(oid, data)
 
     def read_file(self, ledger: Ledger, path: str) -> Any:

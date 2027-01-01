@@ -198,7 +198,8 @@ class _Html:
         return f'<div class="next">{self.title(row)}{detail}</div>'
 
     def line(self, name: str, values: list[dict[str, Any]], show: Any) -> str:
-        shown = "; ".join(map(show, values[:HTML_LIMIT]))
+        hidden = _more(values, HTML_LIMIT)
+        shown = "; ".join([*map(show, values[:HTML_LIMIT]), *([f"{hidden} more"] if hidden else [])])
         return f"<p><b>{name}:</b> {shown}</p>" if values else ""
 
 

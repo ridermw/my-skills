@@ -43,6 +43,15 @@ class ClaimFixture(GitFixture):
         self.assertEqual(caught.exception.code, code, str(caught.exception))
         return str(caught.exception)
 
+    def write_record(self, number, record):
+        """Put a claim on the server without the rules of the tool."""
+        store = self.store()
+        ledger = store.read()
+        data = {**ledger.data, "claims": {**ledger.data["claims"], str(number): record}}
+        new = store._commit(ledger, data, claims.Change(record, "Direct write"))
+        self.git(self.one, "push", "-q", "--force", "origin", f"{new}:{self.config['claimRef']}")
+        return ledger.oid
+
 
 class ClaimTests(ClaimFixture):
     def test_claim_records_owner_expiry_revision_paths_and_token(self):
@@ -59,6 +68,20 @@ class ClaimTests(ClaimFixture):
         before = self.git(self.one, "for-each-ref"), self.git(self.one, "status", "--porcelain")
         self.claim()
         self.assertEqual((self.git(self.one, "for-each-ref"), self.git(self.one, "status", "--porcelain")), before)
+
+    def test_incomplete_claim_is_a_damaged_record(self):
+        held = self.claim()
+        bad = [{"issue": 4}, {**held, "state": "unknown"}, {**held, "expiresAt": "soon"},
+               {**held, "expiresAt": "2030-01-01T00:00:00"}, {**held, "paths": "src/"}, {**held, "head": 7}]
+        bad += [{key: value for key, value in held.items() if key != name}
+                for name in ("state", "owner", "token", "revision", "branch", "head", "paths", "workers", "accounts",
+                             "checkpoint", "expiresAt")]
+        for record in bad:
+            with self.subTest(record=record):
+                good = self.write_record(4, record)
+                with self.assertRaisesRegex(queue.FactoryError, "claim of #4"):
+                    self.store().read()
+                self.git(self.one, "push", "-q", "--force", "origin", f"{good}:{self.config['claimRef']}")
 
     def test_second_worker_is_refused(self):
         self.claim()

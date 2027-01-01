@@ -60,6 +60,8 @@ The board puts an issue in the first column that applies: Verifying, Blocked, In
 review, it runs the same rules as `review`, but it does not run your checks again. Git can download the claim
 record and work commits into the object store of your clone. Branches and files do not change.
 
+If your clone has no config, the board reads the config on the default branch. It then uses your remote `origin`.
+
 ## Approval
 
 Approval applies to one revision. A revision is a SHA-256 hash of the issue number, title and body.

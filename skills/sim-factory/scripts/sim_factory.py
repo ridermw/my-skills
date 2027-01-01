@@ -95,7 +95,8 @@ class Context:
         branch, text = github.GitHub(check_config(config)).read_setup(CONFIG_NAME)
         if text:
             try:
-                return check_config({**json.loads(text), "account": login})
+                # The account and the remote name can differ for each worker.
+                return check_config({**json.loads(text), "account": login, "remote": "origin"})
             except (TypeError, ValueError) as exc:
                 raise FactoryError(f"{CONFIG_NAME} on {branch} is not valid JSON: {exc}") from exc
         self.connected = False

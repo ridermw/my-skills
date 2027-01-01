@@ -173,6 +173,21 @@ class NeedsYouTests(unittest.TestCase):
         outside = issue(4, editedAt="2030-01-01T00:00:00Z", labels=["status:in-progress"])
         self.assertEqual(self.needs(snapshot(outside)), {})
 
+    def test_each_pull_request_from_a_claim_branch_belongs_to_the_claim(self):
+        """One branch can have a pull request for each base. None of them is ready without the claim rules."""
+        both = [pull(8, headBranch="work-4", baseBranch="release"), pull(9, headBranch="work-4")]
+        for pulls in (both, both[::-1]):
+            snap = snapshot(issue(4), pulls=pulls)
+            self.assertEqual(self.needs(snap, claims=[claim(4)]), {})
+            result = facts(snap, claims=[claim(4, state="in_review")], results={4: {"ready": True, "problems": []}})
+            self.assertEqual(texts(result["needs"]["merge"]), {9: "All sim-factory checks passed"})
+            self.assertEqual({p["link"].number: p["tone"] for p in card(result, 4)["pulls"]}, {8: "bad", 9: "good"})
+            self.assertEqual(result["otherPulls"], [])
+
+    def test_gate_of_an_issue_without_a_status_is_not_a_request(self):
+        snap = snapshot(issue(4, approved=False, labels=["requires:human"]))
+        self.assertEqual((column(facts(snap), 4), self.needs(snap)), ("none", {}))
+
     def test_work_of_a_claim_is_ready_only_if_the_review_command_says_so(self):
         snap = snapshot(issue(4), pulls=[pull(8, headBranch="work-4")])
         held = claim(4, state="in_review")
@@ -194,6 +209,15 @@ class NextTests(unittest.TestCase):
         self.assertEqual(texts(result["waiting"]), {
             2: "after #1", 3: "waits for #1", 4: "needs a worker with gpu", 5: "needs approval",
             6: "label status:blocked", 7: "paths overlap with #8", 10: "assigned to ada"})
+
+    def test_issue_with_an_open_pull_request_is_never_next(self):
+        """The queue and the open pull requests are two reads, so only one of them can know the pull request."""
+        result = facts(snapshot(issue(4), issue(5), pulls=[pull(8, closes=[4])]))
+        self.assertEqual((column(result, 4), result["next"]["link"].number), ("progress", 5))
+        for base in ("main", "example/other:main"):
+            earlier = issue(4, pullRequests=[{"number": 8, "state": "CLOSED", "base": base}])
+            result = facts(snapshot(earlier, issue(5), pulls=[pull(8, closes=[4])]))
+            self.assertEqual(result["next"]["link"].number, 5, "the pull request was opened again")
 
     def test_capability_is_an_option(self):
         snap = snapshot(issue(4, labels=["requires:gpu"]))
@@ -402,6 +426,12 @@ class PageTests(unittest.TestCase):
         self.assertIn("more", markdown)
         self.assertIn("299 more", page.render_html(many))
 
+    def test_long_lines_say_how_many_items_are_hidden(self):
+        html = page.render_html(facts(snapshot(
+            *[issue(n, labels=["tracking-only"]) for n in range(1, 104)], pulls=[pull(n) for n in range(200, 305)])))
+        self.assertRegex(html, r"Other open pull requests:.*; 5 more</p>")
+        self.assertRegex(html, r"Tracking only:.*; 3 more</p>")
+
 
 class ReaderTests(unittest.TestCase):
     def reader(self, *milestones, pulls=(), **options):
@@ -515,6 +545,14 @@ class CommandTests(ClaimFixture):
             code, result, errors = self.run_board("--output", self.root / "b.html", fake=fake)
         self.assertEqual((code, result["connected"], result["counts"]["progress"]), (0, True, 1), errors)
 
+    def test_remote_name_in_the_config_of_another_worker_is_not_used(self):
+        fake = FakeGh([raw_issue(4)], config=json.dumps({**CONFIG, "remote": "upstream"}))
+        with mock.patch.object(sim_factory.Context, "use_base_config", return_value=""), \
+                mock.patch.object(sim_factory.claims.ClaimStore, "read",
+                                  return_value=sim_factory.claims.Ledger(None, {"claims": {}})):
+            code, result, errors = self.run_board(fake=fake)
+        self.assertEqual((code, result.get("connected")), (0, True), errors)
+
     def test_board_sends_only_read_requests(self):
         fake = FakeGh([raw_issue(4)])
         self.run_board(fake=fake)
@@ -576,12 +614,31 @@ class ClaimedWorkTests(ReviewFixture):
         self.release(held, "review")
         self.assertIn("no open pull request", texts(self.board()["problems"])[4])
 
+    def test_submitted_work_is_reviewed_on_its_pull_request_to_the_base(self):
+        held, good = self.ready()
+        other = pull(good["number"] + 1, headBranch=held["branch"], headCommit=held["head"], baseBranch="release")
+        result = self.board(other, good)
+        self.assertEqual(texts(result["needs"]["merge"]), {good["number"]: "All sim-factory checks passed"})
+
+    def test_problems_stay_with_the_pull_request_that_was_reviewed(self):
+        """The base of a pull request can change between the list and the review."""
+        held, good = self.ready()
+        other = pull(good["number"] - 1, headBranch=held["branch"], headCommit=held["head"], baseBranch="staging")
+        listed = {**self.snap, "pulls": [other, pull(good["number"], headBranch=held["branch"])]}
+        moved = {**good, "baseBranch": "release", "checks": "FAILURE"}
+        result = board.collect(self.store(), self.config, listed, now=NOW, read_queue=lambda: self.snap,
+                               read_pull=lambda number: moved)
+        self.assertEqual(list(texts(result["problems"])), [good["number"]])
+        with mock.patch.object(board.reviews, "review", side_effect=queue.FactoryError("no answer")):
+            result = board.collect(self.store(), self.config, listed, now=NOW, read_queue=lambda: self.snap,
+                                   read_pull=lambda number: {**moved, "checks": "SUCCESS"})
+        self.assertEqual(texts(result["problems"]), {good["number"]: "it could not be checked: no answer"})
+
     def test_damaged_claim_record_does_not_hide_the_rest(self):
         self.work()
-        store = self.store()
-        with mock.patch.object(type(store), "read", side_effect=queue.FactoryError("the record is damaged")):
-            result = board.collect(store, self.config, self.snap, now=NOW, read_pull=None)
-        self.assertIn("the record is damaged", board.plain(result["notices"][0]))
+        self.write_record(4, {"issue": 4})
+        result = self.board()
+        self.assertIn("is damaged", board.plain(result["notices"][0]))
         self.assertIsNone(result["next"])
         self.assertTrue(result["columns"][1]["cards"])
 
