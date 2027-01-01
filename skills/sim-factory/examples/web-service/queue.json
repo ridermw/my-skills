@@ -1,0 +1,130 @@
+{
+  "schema": 1,
+  "repo": "example/web-service",
+  "complete": true,
+  "permissions": {
+    "write": true
+  },
+  "issues": [
+    {
+      "number": 1,
+      "title": "Store accounts in a database",
+      "body": "Store accounts in a database.\n\n```sim-factory\npaths: app/storage/\n```",
+      "state": "OPEN",
+      "stateReason": null,
+      "labels": [
+        "priority:P0",
+        "status:approved"
+      ],
+      "assignees": [],
+      "editedAt": null,
+      "approval": {
+        "actor": "octo-owner",
+        "at": "2026-01-05T09:00:00Z"
+      },
+      "approvedRevisions": [],
+      "blockedBy": [],
+      "pullRequests": []
+    },
+    {
+      "number": 2,
+      "title": "Sign in with a password",
+      "body": "Sign in with a password.\n\n```sim-factory\npaths: app/auth/\ndepends-on: #1\n```",
+      "state": "OPEN",
+      "stateReason": null,
+      "labels": [
+        "priority:P0",
+        "status:approved"
+      ],
+      "assignees": [],
+      "editedAt": null,
+      "approval": {
+        "actor": "octo-owner",
+        "at": "2026-01-05T09:00:00Z"
+      },
+      "approvedRevisions": [],
+      "blockedBy": [],
+      "pullRequests": []
+    },
+    {
+      "number": 3,
+      "title": "Return request errors as JSON",
+      "body": "Return request errors as JSON.\n\n```sim-factory\npaths: app/errors/\ndepends-on: #1\n```",
+      "state": "OPEN",
+      "stateReason": null,
+      "labels": [
+        "priority:P1",
+        "status:approved"
+      ],
+      "assignees": [],
+      "editedAt": null,
+      "approval": {
+        "actor": "octo-owner",
+        "at": "2026-01-05T09:00:00Z"
+      },
+      "approvedRevisions": [],
+      "blockedBy": [],
+      "pullRequests": []
+    },
+    {
+      "number": 4,
+      "title": "Limit requests for each account",
+      "body": "Limit requests for each account.\n\n```sim-factory\npaths: app/limits/\ndepends-on: #2, #3\n```",
+      "state": "OPEN",
+      "stateReason": null,
+      "labels": [
+        "priority:P1",
+        "status:approved"
+      ],
+      "assignees": [],
+      "editedAt": null,
+      "approval": {
+        "actor": "octo-owner",
+        "at": "2026-01-05T09:00:00Z"
+      },
+      "approvedRevisions": [],
+      "blockedBy": [],
+      "pullRequests": []
+    },
+    {
+      "number": 5,
+      "title": "Measure sign-in under load",
+      "body": "Measure sign-in under load.\n\n```sim-factory\npaths: load/\ndepends-on: #2\n```",
+      "state": "OPEN",
+      "stateReason": null,
+      "labels": [
+        "priority:P1",
+        "status:approved",
+        "requires:load-runner"
+      ],
+      "assignees": [],
+      "editedAt": null,
+      "approval": {
+        "actor": "octo-owner",
+        "at": "2026-01-05T09:00:00Z"
+      },
+      "approvedRevisions": [],
+      "blockedBy": [],
+      "pullRequests": []
+    },
+    {
+      "number": 6,
+      "title": "Replace the signing key",
+      "body": "Replace the signing key.\n\n```sim-factory\npaths: app/keys/, docs/keys.md\ndepends-on: #4, #5\n```",
+      "state": "OPEN",
+      "stateReason": null,
+      "labels": [
+        "priority:P2",
+        "requires:human",
+        "status:proposed"
+      ],
+      "assignees": [],
+      "editedAt": null,
+      "approval": null,
+      "approvedRevisions": [],
+      "blockedBy": [],
+      "pullRequests": []
+    }
+  ],
+  "pulls": []
+}
