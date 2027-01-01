@@ -289,8 +289,6 @@ def reconcile(api: Api, config: dict[str, Any], skills: set[str], state: State, 
         return None
 
     found = decide(item, comments, state, config)
-    if approved_at(item, comments, config):
-        state.approved.add(number)
     skill_labels = {f"skill:{name}" for name in skills}
     wanted = {found.status}
     if item.report and item.report.skill:
@@ -318,6 +316,9 @@ def reconcile(api: Api, config: dict[str, Any], skills: set[str], state: State, 
     # Triage and the weekly review can each write a first comment at the same time.
     for extra in own[1:]:
         api.write("PATCH", f"issues/comments/{extra['id']}", {"body": REPLACED})
+    # Record the approval last, so that a failed check never counts as approved.
+    if approved_at(item, comments, config):
+        state.approved.add(number)
     return found
 
 
