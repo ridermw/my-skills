@@ -287,6 +287,16 @@ class ResumeTests(ClaimFixture):
         self.checkpoint(new, commit=second, repo=self.two, now=later(hours=2))
         self.assertEqual(self.remote_tip("refs/heads/" + new["branch"]), second)
 
+    def test_in_progress_label_stops_a_new_claim_and_not_the_work_of_a_claim(self):
+        """A team can also put the label on an issue that a worker of this tool holds."""
+        self.snap["issues"][1]["labels"].append("status:in-progress")
+        self.refused("in_progress", self.claim, 5)
+        old = self.claim(4)
+        self.snap["issues"][0]["labels"].append("status:in-progress")
+        self.checkpoint(old, commit=self.commit(self.one, {"src/m4/a.ts": "one\n"}))
+        new = self.claim(4, repo=self.two, owner="worker-b", take_over=old["token"], now=later(hours=2))
+        self.assertEqual(new["branch"], old["branch"])
+
     def test_checkpoint_for_an_older_scope_is_not_offered_as_current(self):
         old = self.claim()
         self.checkpoint(old, commit=self.commit(self.one, {"src/m4/a.ts": "one\n"}), note="Half")

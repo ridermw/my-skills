@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 from typing import Any, Callable
 
 from factory_git import is_local_remote, remote_url
@@ -38,9 +39,21 @@ QUEUE_QUERY = """query($owner:String!,$name:String!,$after:String,$comments:Bool
 LINK_QUERY = """query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){
  pullRequests(first:100,after:$after){pageInfo{hasNextPage endCursor}
   nodes{number state mergedAt baseRefName headRefName body}}}}"""
+MILESTONE_QUERY = """query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){
+ milestones(first:100,after:$after){pageInfo{hasNextPage endCursor}
+  nodes{number title state dueOn open:issues(states:OPEN){totalCount} closed:issues(states:CLOSED){totalCount}}}}}"""
+OPEN_PULLS_QUERY = """query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){
+ pullRequests(states:OPEN,first:50,after:$after){pageInfo{hasNextPage endCursor}
+  nodes{number title state isDraft body author{login} headRefOid headRefName isCrossRepository baseRefName
+   mergeable mergeStateStatus reviewDecision statusCheckRollup{state}
+   reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}
+   latestOpinionatedReviews(first:50){pageInfo{hasNextPage} nodes{state}}
+   closingIssuesReferences(first:50){nodes{number repository{nameWithOwner}}}}}}}"""
+SETUP_QUERY = """query($owner:String!,$name:String!,$file:String!){repository(owner:$owner,name:$name){
+ defaultBranchRef{name} object(expression:$file){... on Blob{text}}}}"""
 PULL_QUERY = """query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){
  pullRequest(number:$number){number state isDraft body author{login} headRefOid headRefName isCrossRepository
-  baseRefName mergeable statusCheckRollup{state}
+  baseRefName mergeable mergeStateStatus statusCheckRollup{state}
   reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}
   reviews(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{author{login} state commit{oid}}}
   closingIssuesReferences(first:50){nodes{number repository{nameWithOwner}}}}}}"""
@@ -213,6 +226,39 @@ class GitHub:
                 "permissions": {"write": write.get(page["viewerPermission"])},
                 "issues": list(found.values()), "pulls": []}
 
+    def read_setup(self, file: str) -> tuple[str | None, str | None]:
+        """Return the default branch and the text of one file on it."""
+        found = self._query(SETUP_QUERY, file=f"HEAD:{file}")
+        return (found["defaultBranchRef"] or {}).get("name"), (found["object"] or {}).get("text")
+
+    def _pages(self, query: str, field: str) -> list[dict[str, Any]]:
+        found, after, more = [], None, True
+        while more:
+            page = self._query(query, after=after)[field]
+            found += page["nodes"]
+            more, after = page["pageInfo"]["hasNextPage"], page["pageInfo"].get("endCursor")
+        return found
+
+    def read_milestones(self) -> list[dict[str, Any]]:
+        return [{**{key: raw[key] for key in ("number", "title", "state", "dueOn")},
+                 "open": raw["open"]["totalCount"], "closed": raw["closed"]["totalCount"]}
+                for raw in self._pages(MILESTONE_QUERY, "milestones")]
+
+    def read_open_pulls(self, wait: Callable[[float], None] = time.sleep) -> list[dict[str, Any]]:
+        """Read all open pull requests. GitHub calculates conflicts after the first question, so ask again one time."""
+        found = self._pages(OPEN_PULLS_QUERY, "pullRequests")
+        if any("UNKNOWN" in (raw["mergeable"], raw["mergeStateStatus"]) for raw in found):
+            wait(3)
+            found = self._pages(OPEN_PULLS_QUERY, "pullRequests")
+        pulls = []
+        for raw in found:
+            opinions = raw["latestOpinionatedReviews"]
+            against = any(n["state"] == "CHANGES_REQUESTED" for n in opinions["nodes"])
+            pulls.append({
+                **self._pull_facts(raw), "title": raw["title"], "reviewDecision": raw["reviewDecision"],
+                "changesRequested": True if against else None if opinions["pageInfo"]["hasNextPage"] else False})
+        return pulls
+
     def _here(self, item: dict[str, Any]) -> bool:
         return item["repository"]["nameWithOwner"].casefold() == self.config["repo"].casefold()
 
@@ -247,16 +293,22 @@ class GitHub:
         while page["hasNextPage"]:
             raw = self._query(PULL_QUERY, number=number, after=page["endCursor"])["pullRequest"]  # Newer facts.
             opinions, page = opinions + raw["reviews"]["nodes"], raw["reviews"]["pageInfo"]
+        return {
+            **self._pull_facts(raw),
+            "reviews": [{"author": (n["author"] or {}).get("login"), "state": n["state"],
+                         "commit": (n["commit"] or {}).get("oid")} for n in opinions],
+        }
+
+    def _pull_facts(self, raw: dict[str, Any]) -> dict[str, Any]:
         threads = raw["reviewThreads"]
+        unresolved = sum(not n["isResolved"] for n in threads["nodes"])
         return {
             "number": raw["number"], "state": raw["state"], "isDraft": raw["isDraft"],
             "author": (raw["author"] or {}).get("login"), "headCommit": raw["headRefOid"],
             "headBranch": raw["headRefName"], "crossRepo": raw["isCrossRepository"],
             "baseBranch": raw["baseRefName"], "mergeable": raw["mergeable"],
-            "unresolvedThreads": None if threads["pageInfo"]["hasNextPage"]
-            else sum(not n["isResolved"] for n in threads["nodes"]),
-            "reviews": [{"author": (n["author"] or {}).get("login"), "state": n["state"],
-                         "commit": (n["commit"] or {}).get("oid")} for n in opinions],
+            "mergeState": raw.get("mergeStateStatus"), "knownThreads": unresolved,
+            "unresolvedThreads": None if threads["pageInfo"]["hasNextPage"] else unresolved,
             "checks": (raw["statusCheckRollup"] or {}).get("state"),
             "closes": [*(n["number"] for n in raw["closingIssuesReferences"]["nodes"] if self._here(n)),
                        *self._links(raw.get("body"))],

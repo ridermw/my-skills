@@ -970,5 +970,30 @@
         ]
       }
     ]
+  },
+  {
+    "id": "work-outside-the-tool-is-not-selected",
+    "fault": "A person worked on an issue without the tool, and select offered the same issue.",
+    "issues": [
+      {
+        "n": "@1",
+        "labels": [
+          "status:in-progress"
+        ]
+      },
+      {
+        "n": "@2"
+      }
+    ],
+    "steps": [
+      {
+        "as": "@a",
+        "run": "select",
+        "selected": "@2",
+        "why": {
+          "@1": "in_progress"
+        }
+      }
+    ]
   }
 ]

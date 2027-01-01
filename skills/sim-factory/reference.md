@@ -38,11 +38,27 @@ you. `--config FILE` uses only that file. In these two cases, no command can wri
 |---|---|
 | `approved` | `status:approved` |
 | `stop` | `status:proposed`, `status:blocked`, `status:verifying` |
+| `inProgress` | `status:in-progress`. Work outside this tool. `select` and `claim` refuse the issue |
 | `tracking` | `tracking-only` |
 | `pause` | `sim-factory:pause` |
 | `priority` | `priority:P0` to `priority:P3`, most important first |
 | `requirementPrefix` | `requires:`. Label `requires:gpu` needs a worker with `--capability gpu` |
 | `humanGates` | `requires:human`. The tool shows these labels, but they do not stop selection |
+
+### `board`
+
+These fields tell the board which `stop` labels have a column of their own. Each other `stop` label is in the
+Blocked column.
+
+| Field | Default |
+|---|---|
+| `proposed` | `["status:proposed"]` |
+| `verifying` | `["status:verifying"]` |
+
+The board puts an issue in the first column that applies: Verifying, Blocked, In progress (a claim, the
+`inProgress` label or an open pull request), Proposed, Approved, No status. To show a claim that is submitted for
+review, it runs the same rules as `review`, but it does not run your checks again. Git can download the claim
+record and work commits into the object store of your clone. Branches and files do not change.
 
 ## Approval
 

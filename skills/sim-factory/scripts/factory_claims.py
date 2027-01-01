@@ -222,8 +222,10 @@ def claim(store: ClaimStore, read_queue: Callable[[], dict[str, Any]], config: d
                 raise Refused("claimed", f"{old['owner']} can hold #{number} until {old['expiresAt']} plus "
                               f"{margin.total_seconds():.0f} seconds")
             claims = {key: value for key, value in claims.items() if key != str(number)}
-            item = {**item, "pullRequests": [
-                p for p in item["pullRequests"] if p.get("head") != old["branch"] or not queue.is_local(p)]}
+            # The label and the pull request can belong to the work that this claim continues.
+            item = {**item, "labels": [n for n in item["labels"] if n != config["labels"]["inProgress"]],
+                    "pullRequests": [p for p in item["pullRequests"]
+                                     if p.get("head") != old["branch"] or not queue.is_local(p)]}
         problems = queue.stops(snapshot, config) + queue.issue_problems(
             item, by_number, config, claims, capabilities, time_now)
         if problems:

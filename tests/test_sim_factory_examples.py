@@ -41,6 +41,27 @@ class ExampleTests(unittest.TestCase):
     def test_docs_site(self):
         self.check("docs-site", base="trunk", prefix="work/", commit_length=64, next_issue=2)
 
+    def test_board_demo_shows_each_type_of_fact(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page, markdown = Path(folder) / "board.html", Path(folder) / "board.md"
+            result = subprocess.run(
+                [sys.executable, "-B", str(EXAMPLES / "board_demo.py"), "--output", str(page), "--markdown",
+                 str(markdown)], text=True, capture_output=True, timeout=240)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("<h2>Needs you</h2>", page.read_text(encoding="utf-8"))
+            text = markdown.read_text(encoding="utf-8")
+        sections = {part.partition("\n")[0]: part for part in text.split("\n## ")}
+        for name, values in {
+            "Needs you": ["issues/9)", "issues/10)", "pull/102)", "All sim-factory checks passed"],
+            "Milestones": ["64 %", "20 %", "Complete"],
+            "Flow": ["`worker-beta`, claim ends in 4", "`worker-gamma`, claim ended 3 h", "draft"],
+            "Next": ["issues/7)", "waits for [#2]", "`load-runner`"],
+            "Problems": ["pull/103)", "main changed after the checks", "pull/106)", "checks failed; 2 open review threads",
+                         "the claim of `worker-gamma` ended 3 h"],
+        }.items():
+            for value in values:
+                self.assertIn(value, sections[name], name)
+
     def test_link_check_reads_each_link_on_a_line(self):
         script = EXAMPLES / "docs-site" / "project" / "check_links.sh"
         with tempfile.TemporaryDirectory() as folder:

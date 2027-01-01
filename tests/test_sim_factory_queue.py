@@ -244,6 +244,14 @@ class OrderAndOwnershipTests(unittest.TestCase):
         other = issue(5, paths=["src/m4/"])
         self.assertEqual(chosen(decide(snapshot(item("2029-12-31T13:00:00Z"), other), claims=[done])), 5)
 
+    def test_work_outside_the_tool_is_not_available(self):
+        """A person or another tool can mark its work with a label and have no claim."""
+        for name, labels in (("status:in-progress", {}), ("doing", {"inProgress": "doing"})):
+            result = decide(snapshot(issue(4, labels=[name]), issue(5)), labels=labels)
+            self.assertEqual((codes(result, 4), chosen(result)), (["in_progress"], 5))
+        self.assertEqual(chosen(decide(snapshot(issue(4, labels=["status:in-progress"])),
+                                       labels={"inProgress": "doing"})), 4)
+
     def test_undecidable_or_unsafe_path_is_refused(self):
         for path in ("src/*.ts", "../other/", "/etc/", "src\\ai", ".git/hooks/", ""):
             result = decide(snapshot(issue(4, body=f"```sim-factory\npaths: {path}\n```")))

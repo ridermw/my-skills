@@ -31,6 +31,7 @@ DEFAULTS: dict[str, Any] = {
     "clockSkewSeconds": 120,
     "labels": {
         "approved": "status:approved",
+        "inProgress": "status:in-progress",
         "stop": ["status:proposed", "status:blocked", "status:verifying"],
         "tracking": "tracking-only",
         "pause": "sim-factory:pause",
@@ -42,6 +43,7 @@ DEFAULTS: dict[str, Any] = {
     "checks": [],
     "reviewSource": "recorded",
     "feedback": {"enabled": False, "repo": None, "host": "github.com"},
+    "board": {"proposed": ["status:proposed"], "verifying": ["status:verifying"]},
 }
 REQUIRED = ("schema", "host", "repo", "account", "base", "approvers")
 
@@ -86,6 +88,10 @@ def check_config(raw: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(feedback, dict) or set(feedback) - set(DEFAULTS["feedback"]):
         raise FactoryError("feedback: unknown field")
     config["feedback"] = feedback = {**DEFAULTS["feedback"], **feedback}
+    board = raw.get("board", {})
+    if not isinstance(board, dict) or set(board) - set(DEFAULTS["board"]):
+        raise FactoryError("board: unknown field")
+    config["board"] = copy.deepcopy({**DEFAULTS["board"], **board})
 
     def require(condition: bool, message: str) -> None:
         if not condition:
@@ -124,6 +130,8 @@ def check_config(raw: dict[str, Any]) -> dict[str, Any]:
     keyword = config["linkKeyword"]
     require(keyword is None or (isinstance(keyword, str) and bool(WORD_RE.fullmatch(keyword))),
             "linkKeyword: use one word, such as Report, or null")
+    for field, value in config["board"].items():
+        require(strings(value), f"board: {field} must be a list of labels")
     for field, value in config["labels"].items():
         valid = strings(value) if field in ("stop", "priority", "humanGates") else isinstance(value, str) and value
         require(bool(valid), f"labels: {field} has the wrong type")
@@ -407,6 +415,8 @@ def issue_problems(item: dict[str, Any], by_number: dict[int, Any], config: dict
     if held:
         found.append(held)
     else:
+        if labels["inProgress"] in item["labels"]:
+            found.append(reason("in_progress", f"label {labels['inProgress']} shows work outside this tool"))
         pulls = [p["number"] for p in item["pullRequests"] if p["state"] == "OPEN"]
         if pulls:
             found.append(reason("existing_work", f"pull request #{pulls[0]} is already open for this issue"))

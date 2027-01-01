@@ -88,6 +88,17 @@ class Demo:
         return results
 
 
+def isolate() -> None:
+    """Use no Git settings of the user, so that the result is the same on each computer."""
+    for key in [k for k in os.environ if k.startswith("GIT_")]:
+        del os.environ[key]
+    os.environ.update({
+        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "Demo", "GIT_AUTHOR_EMAIL": "demo@example.invalid",
+        "GIT_COMMITTER_NAME": "Demo", "GIT_COMMITTER_EMAIL": "demo@example.invalid",
+    })
+
+
 def describe(name: str, result: dict) -> str:
     if "refused" in result:
         return f"  {name}: refused, {result['refused']}: {result['message']}"
@@ -191,13 +202,7 @@ def main() -> int:
     parser.add_argument("example", nargs="?", default="web-service", choices=sorted(HASH))
     parser.add_argument("--json", action="store_true", help="Print the full results as JSON")
     args = parser.parse_args()
-    for key in [k for k in os.environ if k.startswith("GIT_")]:
-        del os.environ[key]
-    os.environ.update({
-        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_AUTHOR_NAME": "Demo", "GIT_AUTHOR_EMAIL": "demo@example.invalid",
-        "GIT_COMMITTER_NAME": "Demo", "GIT_COMMITTER_EMAIL": "demo@example.invalid",
-    })
+    isolate()
     with tempfile.TemporaryDirectory(prefix="sim-factory-demo-") as folder:
         steps = play(Demo(Path(folder).resolve(), args.example), (lambda text: None) if args.json else print)
     if args.json:

@@ -16,6 +16,7 @@ The name is historical. The tool is for any project, not only simulations or gam
 | SF-02 claim | `claim`, `checkpoint`, `release` | One worker owns one issue revision until the claim expires |
 | SF-03 receipt | `receipt`, `record-review` | Commands, exit codes and time for one exact commit |
 | SF-04 review | `review` | `ready`, or a list of blockers |
+| At any time | `board` | One offline page: what waits for you, what moves and what is next |
 
 ## When not to use it
 
@@ -38,12 +39,37 @@ python3 ~/.copilot/skills/sim-factory/examples/dry_run.py
 python3 ~/.copilot/skills/sim-factory/examples/dry_run.py docs-site
 ```
 
-## Connect a project
+## See the board
 
-Run these commands in a clone of the project. Only `init` writes a file, and only on your computer.
+Run this command in a clone. It reads GitHub and the claims, and writes one HTML file. It changes no issue, label,
+claim or setting. It also works before you connect the project. The page then shows labels, milestones and pull
+requests, and says what is absent.
 
 ```bash
 factory() { python3 "$HOME/.copilot/skills/sim-factory/scripts/sim_factory.py" "$@"; }
+factory board                                      # Prints the path of the page.
+factory board --output board.html --markdown board.md
+```
+
+- **Needs you** is first: pull requests that are ready to merge, issues that need a person, and proposals.
+- A pull request from a claim is ready only if `review` reports no blocker. For other pull requests, the page says
+  only that GitHub shows no blocker.
+- An issue without a status label is in the column No status. It is not in Needs you, because nobody asked for
+  an approval.
+- The page does not update. Look at the time of the data, and run the command again.
+- The default file is in the Git folder, because the page can contain private titles. Keep a file with another
+  name out of your commits.
+- The Markdown file is for an issue that you read on a phone. The tool does not post it. Repository text is in
+  code marks, so that it cannot mention people or load images.
+
+To see a board with synthetic data, run `python3 examples/board_demo.py` in the folder of this skill.
+
+## Connect a project
+
+Run these commands in a clone of the project, with the `factory` function from the section above. Only `init`
+writes a file, and only on your computer.
+
+```bash
 gh auth login --hostname github.com
 factory init --approver YOUR-LOGIN --check tests='npm test' --check build='npm run build'
 factory doctor
@@ -55,7 +81,8 @@ factory select
    commands use the copy on that branch.
 2. Correct each fault that `doctor` shows. It tests the host, account, clock and permission before any
    work starts.
-3. Create the labels that the config names. The default approval label is `status:approved`.
+3. Create the labels that the config names. The default approval label is `status:approved`. If someone works on
+   an issue without this tool, add `status:in-progress`. `select` and `claim` then leave that issue alone.
 4. Add a declaration to each issue. An issue without `paths` owns the whole repository, so no other
    issue can be active at the same time.
 

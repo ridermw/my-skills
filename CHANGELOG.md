@@ -18,6 +18,10 @@ All notable changes to the skills in this repo.
   replaced worker cannot write. `receipt` runs the configured commands on the
   commit merged with its base. `review` reports ready or lists the blockers.
   A person merges. Two example projects run the full path offline.
+- **`sim-factory board`** — one read-only command that writes an offline HTML page:
+  what waits for the owner, milestones, the flow of issues, the next issue and the
+  problems. It also works before a project has a config. `--markdown` writes the same
+  facts for an issue. The page has no script and loads nothing.
 - **`sim-factory` improvement loop** — `learn` proposes a few ideas from repeated
   failures, with evidence and a hypothesis. `benchmark` runs fixed scenarios, which
   include the past faults, and a held-out group with new values for each run.
@@ -29,6 +33,9 @@ All notable changes to the skills in this repo.
   details and sends it only after a person confirms the exact text.
 
 ### Changed
+- **`sim-factory`** — `select` and `claim` refuse an issue with the label
+  `status:in-progress`, which marks work outside the tool. Set `labels.inProgress`
+  to use another label.
 - **`adversarial-review`** — replaced separate mode/rigor choices with one
   optional `low | auto | max` intensity control, defaulting to `auto`. Reviews
   now check exact-target session history before launching reviewers. `low`

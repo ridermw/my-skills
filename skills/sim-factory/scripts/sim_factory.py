@@ -8,20 +8,24 @@ import contextlib
 from datetime import datetime, timezone
 import getpass
 import json
+import os
 from pathlib import Path
 import platform
 import secrets
 import shlex
 import sys
+import tempfile
 from typing import Any
 
 import factory_benchmark as benchmark
+import factory_board as board
 import factory_claims as claims
 import factory_feedback as feedback
 import factory_git as git
 import factory_github as github
 import factory_improve as improve
 import factory_learn as learn
+import factory_page as page
 import factory_receipt as receipts
 import factory_review as reviews
 from factory_queue import FactoryError, check_config, decide, format_time, load_json, revision
@@ -48,14 +52,16 @@ class Context:
     """The config, the queue source and the claim store for one command."""
 
     def __init__(self, args: argparse.Namespace, clock):
-        self.args, self.now, self.codes, self.config = args, clock, [], None
+        self.args, self.now, self.codes, self.config, self.connected = args, clock, [], None, True
         if args.cmd == "benchmark":
             return  # It uses only temporary repositories.
         self.repo = Path(git.git(Path(args.repo_dir), "rev-parse", "--show-toplevel"))
         self.config_file = Path(args.config).resolve() if args.config else self.repo / CONFIG_NAME
         if args.cmd == "init":
             return
-        self.config, self.config_commit = check_config(load_json(self.config_file)), None
+        discovered = args.cmd == "board" and not args.config and not self.config_file.exists()
+        self.config = self.discover() if discovered else check_config(load_json(self.config_file))
+        self.config_commit = None
         self.queue = getattr(args, "queue", None)
         self.reader = github.GitHub(self.config)
         local = git.is_local_remote(self.repo, self.config["remote"])
@@ -67,6 +73,8 @@ class Context:
         if args.cmd != "doctor" and (needs_github or (writes and not local)):
             github.check_remote(self.repo, self.config)
             skew = self.reader.check_account(self.now())["skew"]
+            if not self.connected:
+                return  # There is no config and no claim on the server.
             self.use_base_config()
             self.reader.check_clock(skew)  # The base branch can have a smaller limit.
         elif args.cmd != "doctor":
@@ -74,6 +82,25 @@ class Context:
         if writes and not local and not self.config_commit:
             raise FactoryError(f"A write to a network remote needs {CONFIG_NAME} on branch {self.config['base']}, so "
                                "that all workers use one claim record. Commit and push it, and do not use --config")
+
+    def discover(self) -> dict[str, Any]:
+        """Find the settings of a clone without a config. A board must be useful before a team connects its project."""
+        found = None if git.is_local_remote(self.repo, "origin") else github.parse_remote(
+            git.remote_url(self.repo, "origin"))
+        if not found:
+            raise FactoryError(f"There is no {CONFIG_NAME}, and remote origin is not a GitHub address. Run init")
+        login = github.read_login(found[0])
+        config = {"schema": 1, "host": found[0], "repo": found[1], "account": login, "base": "main",
+                  "approvers": [login]}
+        branch, text = github.GitHub(check_config(config)).read_setup(CONFIG_NAME)
+        if text:
+            try:
+                return check_config({**json.loads(text), "account": login})
+            except (TypeError, ValueError) as exc:
+                raise FactoryError(f"{CONFIG_NAME} on {branch} is not valid JSON: {exc}") from exc
+        self.connected = False
+        # Nobody is an approver until a config names one.
+        return {**check_config(config), "base": branch or "main", "approvers": []}
 
     @property
     def store(self) -> claims.ClaimStore:
@@ -150,6 +177,50 @@ def cmd_select(ctx: Context) -> int:
                     ctx.args.capability, ctx.now())
     show(result)
     return EXIT_OK if result["selected"] else EXIT_REFUSED
+
+
+def write_board(path: Path, text: str, start: str) -> str:
+    """Replace only a file that this command made before."""
+    path = path.absolute()
+    try:
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise FactoryError(f"{path} is not a file, so it was not replaced. Give another file name")
+        if path.exists() and not path.read_bytes().startswith(start.encode()):
+            raise FactoryError(f"{path} is not a board, so it was not replaced. Give another file name")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=".board-", delete=False, encoding="utf-8",
+                                         newline="\n") as output:
+            output.write(text)
+        os.replace(output.name, path)
+    except OSError as exc:
+        raise FactoryError(f"Cannot write {path}: {exc}") from exc
+    return str(path)
+
+
+def cmd_board(ctx: Context) -> int:
+    args, snapshot = ctx.args, ctx.read_queue()
+    if not ctx.queue:
+        snapshot.update(milestones=ctx.reader.read_milestones(), pulls=ctx.reader.read_open_pulls())
+    common = {"now": ctx.now(), "capabilities": args.capability}
+    if ctx.connected:
+        notices = []
+        if not ctx.queue and not ctx.config_commit:
+            notices.append([f"The config is not on branch {ctx.config['base']}, so no worker can claim an issue."])
+        path = ctx.config_file.relative_to(ctx.repo.resolve()).as_posix() \
+            if ctx.config_file.is_relative_to(ctx.repo.resolve()) else None
+        facts = board.collect(ctx.store, ctx.config, snapshot, read_pull=None if ctx.queue else ctx.reader.read_pull,
+                              read_queue=None if ctx.queue else ctx.read_queue, config_path=path,
+                              config_commit=ctx.config_commit, notices=notices, **common)
+    else:
+        facts = board.build(snapshot, ctx.config, {}, {}, connected=False, **common)
+    # The default file is in the Git folder, because the page can contain private titles.
+    target = Path(args.output) if args.output else learn.local_folder(ctx.repo) / "board.html"
+    result = {"board": write_board(target, page.render_html(facts), page.HTML_START)}
+    if args.markdown:
+        result["markdown"] = write_board(Path(args.markdown), page.render_markdown(facts), page.MARKDOWN_START)
+    show({**result, "connected": ctx.connected, "counts": facts["counts"],
+          "next": facts["next"]["link"].number if facts["next"] else None})
+    return EXIT_OK
 
 
 def show_claim(ctx: Context, held: dict[str, Any]) -> int:
@@ -376,6 +447,10 @@ def build_parser() -> argparse.ArgumentParser:
         return sub
 
     add("select", cmd_select, "Show the next issue and why the others wait (SF-01)", capability=True)
+    sub = add("board", cmd_board, "Write an offline page that shows what moves, what waits for you and what is next",
+              capability=True)
+    sub.add_argument("--output", metavar="FILE", help="HTML file (default: sim-factory/board.html in the Git folder)")
+    sub.add_argument("--markdown", metavar="FILE", help="Also write the same facts as Markdown, for an issue")
     sub = add("claim", cmd_claim, "Claim one issue revision (SF-02)", issue=True, writes=True, capability=True)
     sub.add_argument("--owner", required=True, help="Unique name for this worker")
     sub.add_argument("--revision", help="Revision from select. The claim fails if the issue changed")

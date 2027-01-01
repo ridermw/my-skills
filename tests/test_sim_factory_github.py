@@ -42,9 +42,10 @@ def raw_issue(number=4, **changes):
 class FakeGh:
     """Answer `gh api` calls with the shapes that the GitHub API returns."""
 
-    def __init__(self, *pages, login="factory-bot", permission="WRITE", date=NOW, pull=None):
+    def __init__(self, *pages, login="factory-bot", permission="WRITE", date=NOW, pull=None, config=None):
         self.pages, self.login, self.permission, self.date, self.pull = list(pages), login, permission, date, pull
-        self.calls, self.pulls = [], []
+        self.calls, self.pulls, self.milestones, self.config = [], [], [], config
+        self.branch = "main"
 
     def __call__(self, args, data):
         self.calls.append((args, data))
@@ -52,7 +53,12 @@ class FakeGh:
             stamp = f"Date: {self.date.strftime('%a, %d %b %Y %H:%M:%S GMT')}\r\n" if self.date else ""
             return self.reply(f"HTTP/2.0 200 OK\r\n{stamp}\r\n" + json.dumps({"login": self.login}))
         query = json.loads(data)["query"]
-        if "pullRequests(first" in query:
+        if "defaultBranchRef" in query:
+            return self.reply(json.dumps({"data": {"repository": {
+                "defaultBranchRef": self.branch and {"name": self.branch}, "object": self.config and {"text": self.config}}}}))
+        if "milestones(" in query:
+            return self.reply(json.dumps({"data": {"repository": {"milestones": nodes(*self.milestones)}}}))
+        if "pullRequests(" in query:
             return self.reply(json.dumps({"data": {"repository": {"pullRequests": nodes(*self.pulls)}}}))
         if "pullRequest(" in query:
             start = int(json.loads(data)["variables"].get("after") or 0)
@@ -216,7 +222,7 @@ class ReadOnlyTests(unittest.TestCase):
     def test_no_command_merges_deploys_or_changes_settings(self):
         commands = next(a for a in sim_factory.build_parser()._actions if a.dest == "cmd").choices
         self.assertEqual(sorted(commands), [
-            "benchmark", "checkpoint", "claim", "doctor", "feedback", "improve", "init", "learn", "receipt",
+            "benchmark", "board", "checkpoint", "claim", "doctor", "feedback", "improve", "init", "learn", "receipt",
             "record-review", "reject-idea", "release", "review", "select", "status"])
         source = "\n".join(p.read_text() for p in SCRIPTS.glob("*.py"))
         self.assertNotRegex(source, r"mutation\s*[({]|\"(POST|PUT|PATCH|DELETE)\"|\"pr\", \"merge\"")
