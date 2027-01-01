@@ -24,7 +24,7 @@ import factory_claims as claims
 import factory_queue as queue
 from factory_claims import Change, ClaimStore, Ledger, Refused
 from factory_git import UNSAFE_ENV, fetch_ref, git, git_exact, has_commit, remote_tip, run_git
-from factory_queue import FactoryError, format_time, reason
+from factory_queue import FactoryError, format_time, reason, time_limit
 
 GAME_LAB = Path(__file__).resolve().parents[2] / "game-lab" / "scripts" / "game_lab.py"
 TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
@@ -158,6 +158,16 @@ def require_checks(config: dict[str, Any]) -> str:
     return ", ".join(names)
 
 
+def check_lease(config: dict[str, Any]) -> str:
+    """A receipt starts a full lease and then runs each check one time. Its claim must not expire during the checks."""
+    needed, lease = sum(map(time_limit, config["checks"])), config["leaseMinutes"] * 60
+    if needed >= lease:
+        raise FactoryError(f"the time limits of all checks are {needed} s in total, but a claim expires after "
+                           f"{lease} s. Set leaseMinutes to {needed // 60 + 1} or more (maximum 1440), or decrease "
+                           "timeoutSeconds")
+    return f"{needed} s for all checks, {lease} s for a claim"
+
+
 def _log_facts(path: Path) -> dict[str, Any]:
     """Read in parts, because a log can be larger than the memory."""
     digest = hashlib.sha256()
@@ -184,7 +194,7 @@ def run_checks(repo: Path, commit: str, config: dict[str, Any], evidence: Path,
                 command = [part.replace(name, value) for part in command]
             log = evidence / f"{check['name']}.log"
             started, clock = format_time(now()), time.monotonic()
-            code = _execute(command, cwd, log, check.get("timeoutSeconds", 1800))
+            code = _execute(command, cwd, log, time_limit(check))
             seconds = round(time.monotonic() - clock, 3)
             changed = (git(cwd, "status", "--porcelain", "--untracked-files=no") != ""
                        or git(cwd, "rev-parse", "HEAD") != commit)

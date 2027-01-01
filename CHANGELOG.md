@@ -47,6 +47,8 @@ All notable changes to the skills in this repo.
   GPT Astra and Gemini Carbon plus Claude or Grok. GPT-6.2 Astra and Gemini 4
   Carbon are live-catalog examples, not pins. Request `high` and disclose the
   fallback when a reviewer supports `high` but not `xhigh`.
+- **`sim-factory`** — `doctor` reports a fault if the time limits of all checks do
+  not fit in `leaseMinutes`. `init` writes a lease that fits.
 
 ### Fixed
 - **`ado-pr-build-monitor`** — every poll now refreshes PR revisions and current

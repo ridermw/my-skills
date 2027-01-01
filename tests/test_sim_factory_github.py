@@ -17,6 +17,7 @@ from helpers.sim_factory_fixture import CONFIG, NOW, SCRIPTS, GitFixture, later
 import factory_git
 import factory_github as github
 import factory_queue as queue
+import factory_receipt as receipts
 import sim_factory
 
 HTTPS = "https://github.example.com/example/service.git"
@@ -344,6 +345,26 @@ class BaseRulesTests(GitFixture):
         self.assertEqual((code, states["checks"]["ok"]), (3, False))
         self.assertIn("refs/team/claims", states["claims"]["detail"])
 
+    def test_doctor_compares_the_time_limits_of_all_checks_with_the_lease(self):
+        """A receipt is refused if its claim ends during the checks."""
+        def check(name, **limit):
+            return {"name": name, "kind": "test", "command": ["true"], **limit}
+        base = {"requiredKinds": ["test"]}
+        for minutes, checks, good in (
+                (1, [check("a", timeoutSeconds=3000), check("b", timeoutSeconds=390)], False),
+                (57, [check("a", timeoutSeconds=3000), check("b", timeoutSeconds=390)], True),
+                (60, [check("a"), check("b")], False), (61, [check("a"), check("b")], True),
+                (60, [], True)):
+            code, output, _ = self.run_main("doctor", {"leaseMinutes": 1440},
+                                            {**base, "leaseMinutes": minutes, "checks": checks}, FakeGh([raw_issue()]))
+            result = json.loads(output)
+            states = {c["name"]: c for c in result["checks"]}
+            self.assertEqual(states["lease"]["ok"], good, states["lease"])
+            self.assertEqual((code, result["ok"]), (0, True) if good and checks else (3, False), result)
+            if minutes == 1:
+                self.assertIn("3390 s", states["lease"]["detail"])
+                self.assertIn("57", states["lease"]["detail"])
+
     def test_clock_limit_comes_from_the_base_branch(self):
         late = FakeGh([raw_issue()], date=later(minutes=10))
         code, _, errors = self.run_main("select", {"clockSkewSeconds": 3600}, {"clockSkewSeconds": 120}, late)
@@ -364,6 +385,15 @@ class SetupCommandTests(GitFixture):
         self.assertEqual(config["checks"][0]["command"], ["npm", "test", "--", "--run"])
         self.assertIn("already exists", self.cli("init", "--approver", "owner", "--account", "x",
                                                  "--base", "trunk", code=1))
+
+    def test_init_gives_a_lease_that_is_long_enough_for_the_checks(self):
+        for count, minutes in ((1, 60), (2, 90), (3, 120)):
+            path = self.root / f"config-{count}.json"
+            self.cli("--config", path, "init", "--approver", "owner", "--account", "a", "--host", "github.com",
+                     "--repo", "example/service", *[v for n in range(count) for v in ("--check", f"c{n}=true")])
+            config = queue.check_config(json.loads(path.read_text()))
+            self.assertEqual(config["leaseMinutes"], minutes)
+            receipts.check_lease(config)
 
     def test_init_reads_the_base_branch_from_the_remote(self):
         result = self.cli("init", "--approver", "owner", "--account", "a", "--host", "github.com",

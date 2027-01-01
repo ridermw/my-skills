@@ -24,7 +24,7 @@ import factory_improve as improve
 import factory_learn as learn
 import factory_receipt as receipts
 import factory_review as reviews
-from factory_queue import FactoryError, check_config, decide, format_time, load_json, revision
+from factory_queue import FactoryError, check_config, decide, format_time, load_json, revision, time_limit
 
 CONFIG_NAME = ".sim-factory/config.json"
 EXIT_OK, EXIT_ERROR, EXIT_REFUSED = 0, 1, 3
@@ -304,7 +304,9 @@ def cmd_init(ctx: Context) -> int:
         "remote": args.remote, "base": args.base or git.default_branch(ctx.repo, args.remote),
         "approvers": args.approver, "approvalRule": args.approval_rule, "checks": checks,
     }
-    check_config(config)
+    minutes = sum(map(time_limit, checks)) // 60
+    if minutes >= check_config(config)["leaseMinutes"]:
+        config["leaseMinutes"] = min(1440, minutes + 30)  # A claim must not expire during the checks.
     ctx.config_file.parent.mkdir(parents=True, exist_ok=True)
     with ctx.config_file.open("x", encoding="utf-8") as output:
         output.write(json.dumps(config, indent=2) + "\n")
@@ -345,6 +347,7 @@ def cmd_doctor(ctx: Context) -> int:
                         ". Local receipts do not need Actions."})
     check("claims", lambda: f"{len(ctx.store.read().data['claims'])} claims in {ctx.config['claimRef']}")
     check("checks", lambda: receipts.require_checks(ctx.config))
+    check("lease", lambda: receipts.check_lease(ctx.config))
     show({"ok": all(r["ok"] for r in results), "checks": results})
     return EXIT_OK if all(r["ok"] for r in results) else EXIT_REFUSED
 
