@@ -56,14 +56,25 @@ def reporter(item: loop.Item, config: dict[str, Any]) -> tuple[str, str | None]:
     return item.author, item.report.source_id if item.author in config["approvers"] else None
 
 
+def last_fix(item: loop.Item, state: loop.State) -> datetime | None:
+    return max((fix.merged for fix in state.fixes if item.number in fix.reports), default=None)
+
+
+def closed_fixes(state: loop.State) -> list[int]:
+    """Find closed reports that can cover an older open report. Only these need a check of their approval."""
+    opened = [i for i in state.items.values() if i.state == "open"]
+    return sorted(i.number for i in state.items.values() if i.state != "open" and last_fix(i, state)
+                  and any(o.created <= last_fix(i, state) and loop.same_problem(i, o) for o in opened))
+
+
 def candidates(state: loop.State, status: dict[int, str], config: dict[str, Any]) -> list[list[str]]:
     usable = sorted((i for i in state.items.values() if i.report and i.report.skill
                      and (i.state == "open" or i.reason == "duplicate")), key=lambda i: i.number)
     # Only approved text can hide another report, because a reporter can edit all other text.
     approved = [i for i in usable if i.number in state.approved]
     active = [i for i in approved if status.get(i.number) == loop.APPROVED]
-    fixed = [(i, max(fix.merged for fix in state.fixes if i.number in fix.reports)) for i in approved
-             if status.get(i.number) == loop.VERIFYING and any(i.number in fix.reports for fix in state.fixes)]
+    fixed = [(i, last_fix(i, state)) for i in state.items.values() if i.number in state.approved and last_fix(i, state)
+             and (i.state != "open" or status.get(i.number) == loop.VERIFYING)]
 
     def is_new_work(item: loop.Item) -> bool:
         if status.get(item.number) in (loop.APPROVED, loop.BLOCKED, loop.VERIFYING):
@@ -183,9 +194,18 @@ def weekly(api: Api, config: dict[str, Any], skills: set[str], tests: set[str], 
             continue
         if found:
             status[item.number] = found.status
+    skipped: list[int] = []
+    for number in closed_fixes(state):
+        if api.remaining() < REQUEST_RESERVE:
+            skipped.append(number)
+            continue
+        try:
+            loop.check_closed(api, config, skills, state, number)
+        except (ApiError, loop.LoopError):
+            failed.append(number)
     notes = []
-    if failed:
-        notes.append(f"The review could not check {links(sorted(failed))}.")
+    if failed or skipped:
+        notes.append(f"The review could not check {links(sorted(failed + skipped))}.")
     if len(settled) > checked:
         notes.append(f"{len(settled) - checked} open issues were not checked. Start the review again after one hour.")
     if state.more_open:

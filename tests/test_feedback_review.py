@@ -135,6 +135,39 @@ class RankingTests(ReviewCase):
         self.review()
         self.assertEqual([row[1] for row in self.rows("Top candidates")], [f"#{newer}"])
 
+    def closed_fix(self, approved="2026-12-02T10:00:00Z", **changes):
+        """Close an approved and fixed report while an older duplicate is open. Return the duplicate."""
+        self.hub = FakeGitHub()
+        fixed = self.hub.issue(EXAMPLE, "one")
+        older = self.hub.issue(EXAMPLE, "two", created="2026-12-03T00:00:00Z")
+        self.approve(fixed, approved)
+        self.hub.pull(f"Report: #{fixed}\nRegression-test: tests/test_sync.py", "2026-12-05T00:00:00Z")
+        self.hub.issues[fixed].update(state="closed", state_reason="completed", **changes)
+        return older
+
+    def test_older_duplicates_are_not_new_work_after_the_fixed_report_closes(self):
+        older = self.closed_fix()
+        self.review()
+        self.assertEqual(self.rows("Top candidates"), [])
+        self.assertIn(f"#{older}", self.rows("Outcome of merged fixes")[0][3])
+        newer = self.hub.issue(EXAMPLE, "three", created="2026-12-06T00:00:00Z")
+        self.review()
+        self.assertEqual([row[1] for row in self.rows("Top candidates")], [f"#{newer}"])
+
+    def test_a_closed_report_hides_others_only_with_the_text_that_was_approved_and_fixed(self):
+        for case in ({"body": EXAMPLE + "changed"}, {"approved": "2026-12-06T00:00:00Z"}):
+            with self.subTest(case=list(case)):
+                older = self.closed_fix(**case)
+                self.review()
+                self.assertEqual([row[1] for row in self.rows("Top candidates")], [f"#{older}"])
+
+    def test_a_closed_report_that_cannot_be_checked_is_listed_and_hides_nothing(self):
+        older = self.closed_fix()
+        self.hub.failing.add(1)
+        self.assertEqual(self.review(), 1)
+        self.assertEqual([row[1] for row in self.rows("Top candidates")], [f"#{older}"])
+        self.assertIn("#1", self.section("Limits"))
+
 
 class TrackingIssueTests(ReviewCase):
     def test_a_flood_cannot_hide_a_changed_approval(self):

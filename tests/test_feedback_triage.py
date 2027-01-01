@@ -358,6 +358,13 @@ class ApprovalTests(TriageCase):
         self.triage(number)
         self.assert_state(number, "status:approved")
 
+    def test_a_fix_that_merges_in_the_second_of_the_approval_is_verified(self):
+        number = self.hub.issue(EXAMPLE)
+        self.approve(number, created="2026-12-10T10:00:00Z")
+        self.hub.pull(f"Report: #{number}", merged="2026-12-10T10:00:00Z")
+        self.triage(number)
+        self.assert_state(number, "status:verifying")
+
     def test_text_that_changes_after_the_merge_is_not_covered_by_the_fix(self):
         number = self.hub.issue(EXAMPLE)
         self.approve(number)
