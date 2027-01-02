@@ -26,7 +26,7 @@ from factory_claims import Change, ClaimStore, Ledger, Refused
 from factory_git import UNSAFE_ENV, fetch_ref, git, git_exact, has_commit, remote_tip, run_git
 from factory_queue import FactoryError, format_time, reason
 
-GAME_LAB = Path(__file__).resolve().parents[2] / "game-lab" / "scripts" / "game_lab.py"
+SIM_LAB = Path(__file__).resolve().parents[2] / "sim-lab" / "scripts" / "sim_lab.py"
 TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 MAX_REPORT = 20000
 
@@ -170,11 +170,12 @@ def _log_facts(path: Path) -> dict[str, Any]:
 def run_checks(repo: Path, commit: str, config: dict[str, Any], evidence: Path,
                now: Callable[[], datetime]) -> list[dict[str, Any]]:
     require_checks(config)
-    values = {"{python}": sys.executable, "{evidence}": str(evidence),
-              "{game_lab}": os.environ.get("SIM_FACTORY_GAME_LAB") or str(GAME_LAB)}
-    if any("{game_lab}" in part for check in config["checks"] for part in check["command"]) \
-            and not Path(values["{game_lab}"]).is_file():
-        raise FactoryError("game-lab is not installed next to sim-factory. Install it or set SIM_FACTORY_GAME_LAB")
+    # sim-lab was named game-lab. Configs and environments can still have the old names.
+    lab = os.environ.get("SIM_FACTORY_SIM_LAB") or os.environ.get("SIM_FACTORY_GAME_LAB") or str(SIM_LAB)
+    values = {"{python}": sys.executable, "{evidence}": str(evidence), "{sim_lab}": lab, "{game_lab}": lab}
+    if any(name in part for name in ("{sim_lab}", "{game_lab}") for check in config["checks"]
+           for part in check["command"]) and not Path(lab).is_file():
+        raise FactoryError("sim-lab is not installed next to sim-factory. Install it or set SIM_FACTORY_SIM_LAB")
     evidence.mkdir(parents=True)
     results = []
     with checkout(repo, commit) as cwd:

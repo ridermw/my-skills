@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 from scripts.feedback_loop import report  # noqa: E402
 
 EXAMPLE = (ROOT / "tests/fixtures/feedback/report.md").read_text()
-SKILLS = {"sync-repos", "game-lab", "repository"}
+SKILLS = {"sync-repos", "sim-lab", "repository"}
 
 
 def parse(body):
@@ -62,12 +62,12 @@ class ReportFormatTests(unittest.TestCase):
         self.assertEqual(parse(EXAMPLE.replace("[X]", "[ ]")).problems, ["Safety check"])
 
     def test_second_block_cannot_replace_the_first(self):
-        found = parse(EXAMPLE + "\n### Skill\n\ngame-lab\n")
+        found = parse(EXAMPLE + "\n### Skill\n\nsim-lab\n")
         self.assertIn("Skill", found.problems)
         self.assertIsNone(found.skill)
 
     def test_headings_in_a_code_fence_are_evidence_not_sections(self):
-        fenced = "```text\n### Skill\n\ngame-lab\n```"
+        fenced = "```text\n### Skill\n\nsim-lab\n```"
         found = parse(EXAMPLE.replace("`advanced: 1, skipped: 0`", fenced))
         self.assertEqual((found.skill, found.problems), ("sync-repos", []))
         self.assertIsNone(parse("```\n" + EXAMPLE + "\n```"))

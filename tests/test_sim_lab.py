@@ -1,13 +1,17 @@
-"""Offline unit tests for the game-lab skill and CLI."""
+"""Offline unit tests for the sim-lab skill and CLI."""
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import math
 import os
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 import wave
@@ -22,12 +26,12 @@ except ImportError:
     HAS_IMAGING = False
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL_DIR = ROOT / "skills" / "game-lab"
-SCRIPT_PATH = SKILL_DIR / "scripts" / "game_lab.py"
+SKILL_DIR = ROOT / "skills" / "sim-lab"
+SCRIPT_PATH = SKILL_DIR / "scripts" / "sim_lab.py"
 
 
-def load_game_lab():
-    spec = importlib.util.spec_from_file_location("game_lab", SCRIPT_PATH)
+def load_sim_lab():
+    spec = importlib.util.spec_from_file_location("sim_lab", SCRIPT_PATH)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -63,18 +67,18 @@ def write_test_wav(path: Path, sr: int = 16000, seconds: float = 1.0, freq: floa
         w.writeframes(struct.pack(f"<{len(samples)}h", *samples))
 
 
-class GameLabTests(unittest.TestCase):
+class SimLabTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.gl = load_game_lab()
-        self.tmp = tempfile.TemporaryDirectory(prefix="game-lab-test-")
+        self.gl = load_sim_lab()
+        self.tmp = tempfile.TemporaryDirectory(prefix="sim-lab-test-")
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.lab = self.root / ".game-lab"
+        self.lab = self.root / ".sim-lab"
 
     def test_skill_frontmatter_and_scripts_exist(self) -> None:
         text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("name: game-lab", text.split("---")[1])
-        self.assertTrue((SKILL_DIR / "scripts" / "game_lab.py").is_file())
+        self.assertIn("name: sim-lab", text.split("---")[1])
+        self.assertTrue((SKILL_DIR / "scripts" / "sim_lab.py").is_file())
         self.assertTrue((SKILL_DIR / "scripts" / "capture.mjs").is_file())
 
     @unittest.skipUnless(HAS_IMAGING, "requires Pillow and numpy")
@@ -139,13 +143,13 @@ class GameLabTests(unittest.TestCase):
         self.assertEqual(r3["decision"], "stop_plateau")
 
         # Max rounds cap
-        lab2 = self.root / ".game-lab-2"
+        lab2 = self.root / ".sim-lab-2"
         self.gl.record_scores(lab2, "r1", {"g": [4], "k": [4]}, max_rounds=2)
         r2b = self.gl.record_scores(lab2, "r2", {"g": [7], "k": [7]}, max_rounds=2)
         self.assertEqual(r2b["decision"], "stop_max_rounds")
 
         # Re-scoring an earlier round preserves its chronological position
-        lab3 = self.root / ".game-lab-3"
+        lab3 = self.root / ".sim-lab-3"
         self.gl.record_scores(lab3, "r1", {"g": [1]}, max_rounds=5)
         self.gl.record_scores(lab3, "r2", {"g": [5]}, max_rounds=5)
         r3c = self.gl.record_scores(lab3, "r3", {"g": [5]}, max_rounds=5)
@@ -290,6 +294,60 @@ class GameLabTests(unittest.TestCase):
         self.assertTrue((out / "SHA256SUMS.txt").is_file())
         self.assertTrue((out / "start-before.jpg").is_file())
         self.assertTrue((out / "start-after.jpg").is_file())
+
+    def call(self, *argv) -> tuple[int, str]:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            return self.gl.main([str(arg) for arg in argv]), err.getvalue()
+
+    def test_existing_old_lab_stops_the_command_and_is_named(self) -> None:
+        for folder, evidence in (("", "ledger.json"), ("night", "session.json")):
+            with self.subTest(folder=folder):
+                old, new = self.root / ".game-lab" / folder, self.lab / folder
+                self.gl.save_json(old / evidence, {})
+                code, err = self.call("--lab-dir", new, "init")
+                self.assertEqual(code, 1)
+                self.assertIn(f"--lab-dir {old}", err)
+                self.assertFalse(new.exists())
+
+    def test_old_folder_without_evidence_does_not_block_a_new_lab(self) -> None:
+        (self.root / ".game-lab" / "rounds").mkdir(parents=True)
+        self.assertEqual(self.call("--lab-dir", self.lab, "init"), (0, ""))
+
+    def test_old_lab_does_not_block_a_lab_in_use(self) -> None:
+        old = self.root / ".game-lab"
+        self.gl.save_json(old / "ledger.json", {"best": None, "rounds": []})
+        self.assertEqual(self.call("--lab-dir", old, "init"), (0, ""))
+        (self.lab / "rounds").mkdir(parents=True)
+        self.assertEqual(self.call("--lab-dir", self.lab, "init")[0], 1, "an empty folder is not a lab")
+        self.gl.save_json(self.lab / "ledger.json", {"best": None, "rounds": []})
+        self.assertEqual(self.call("--lab-dir", self.lab, "init"), (0, ""))
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_playwright_loads_from_new_names_before_old_names(self) -> None:
+        def stub(path: Path) -> str:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("module.exports = { get firefox() { throw new Error('loaded ' + __filename); } };")
+            return str(path)
+
+        def load(**env) -> str:
+            base = {k: v for k, v in os.environ.items() if not k.endswith("_LAB_PLAYWRIGHT_PATH")}
+            res = subprocess.run(["node", str(SKILL_DIR / "scripts" / "capture.mjs"), "--target", "play.html",
+                                  "--out", "out", "--engine", "firefox"], cwd=self.root, text=True,
+                                 capture_output=True, timeout=60,
+                                 env={**base, "HOME": str(home), "USERPROFILE": str(home), **env})
+            return res.stderr
+
+        home = self.root.resolve() / "home"
+        (self.root / "play.html").write_text("<!doctype html>")
+        cached = "node_modules/playwright-core/index.js"
+        old_cache = stub(home / ".cache/game-lab" / cached)
+        self.assertIn("loaded " + old_cache, load())
+        new_cache = stub(home / ".cache/sim-lab" / cached)
+        self.assertIn("loaded " + new_cache, load())
+        old_env, new_env = stub(home / "old-env.js"), stub(home / "new-env.js")
+        self.assertIn("loaded " + old_env, load(GAME_LAB_PLAYWRIGHT_PATH=old_env))
+        self.assertIn("loaded " + new_env, load(GAME_LAB_PLAYWRIGHT_PATH=old_env, SIM_LAB_PLAYWRIGHT_PATH=new_env))
 
 
 if __name__ == "__main__":

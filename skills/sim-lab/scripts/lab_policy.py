@@ -1,4 +1,4 @@
-"""Pure game-lab session policy. Inputs are persisted observations and a UTC clock."""
+"""Pure sim-lab session policy. Inputs are persisted observations and a UTC clock."""
 
 from __future__ import annotations
 

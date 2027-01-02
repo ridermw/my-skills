@@ -16,7 +16,7 @@ skill's own instructions travel together without a build or installation step.
 | [`adversarial-review`](skills/adversarial-review/) | this repo | Pressure-test an idea, plan, or change with genuinely independent reviewers instead of a generic pros/cons list. One optional intensity control (`low`, default `auto`, or `max`) governs history reuse and reviewer investment; the skill infers SPAR for decisions and Rubber Duck for selected paths unless explicitly forced. At `max`, and at `auto` when material disagreement or suspected overstatement appears, the review challenges those claims to prioritize actionable, high-impact findings: cross-examination when reviewer follow-up is available, or a disclosed independent- or self-challenge fallback otherwise. A full panel prefers the latest frontier GPT Astra and Gemini Carbon plus Claude or Grok. It requests `xhigh` where available, then `high`, without pinning versions. |
 | [`sync-repos`](skills/sync-repos/) | this repo | Bulk-update a folder of git clones in one pass: fetch, fast-forward, and report what advanced, what's dirty, what diverged, and what errored. Deliberately safe — `fetch` and `--ff-only` only; never force, reset, stash, or push. |
 | [`skills-sync`](skills/skills-sync/) | this repo | Refresh installed skills with the CLI's own commands, then find the ones not earning their place. A read-only audit reads Copilot CLI and Scout session logs to list skills that are never used, no longer used, too heavy, or broken. Approved removals are moved to an archive and can be restored. |
-| [`game-lab`](skills/game-lab/) | this repo | Gate browser games with deterministic captures, visual diffs, frame timing, gameplay evidence and council scores. Standard runs stay bounded; opt-in overnight and budgeted sessions pivot between campaigns, protect verified builds and package an offline morning report. |
+| [`sim-lab`](skills/sim-lab/) | this repo | Gate browser games with deterministic captures, visual diffs, frame timing, gameplay evidence and council scores. Standard runs stay bounded; opt-in overnight and budgeted sessions pivot between campaigns, protect verified builds and package an offline morning report. |
 | [`sim-factory`](skills/sim-factory/) | this repo | Move approved GitHub issues to reviewed pull requests when several agents share one queue. Explains which issue is next, gives one worker an exclusive claim that expires, records test receipts for the exact commit merged with its base, and lists what blocks a merge. Works with any project on github.com or GitHub Enterprise. A person merges; the tool has no merge, deploy or settings command. It can learn from repeated failures and [measure its own changes](skills/sim-factory/improving.md). |
 | [`ado-pr-build-monitor`](skills/ado-pr-build-monitor/) | this repo | Watch an Azure DevOps PR's build/policy gates to a terminal state, confirm work-item linkage, and on failure surface the failing stage plus root-cause log lines. Read-only: never comments, votes, or completes the PR. |
 | [`plan-exit-review`](skills/plan-exit-review/) | [Garry Tan](https://github.com/garrytan/gstack) (MIT), adapted | Bounded, interactive engineering-readiness review of a plan before coding: scope challenge → architecture → code → tests → performance, with recommendation-first questions. Review only. |
@@ -74,12 +74,12 @@ runtime prerequisites below:
 - `skills-sync` — needs Python 3.9 or later and the Copilot CLI. Its usage evidence
   comes from local session logs, so it knows nothing about use on other machines.
   Archiving is tested on macOS and Linux; the Windows path is untested.
-- `game-lab` — Python 3.9+ stdlib for session policy, scoring, retention,
+- `sim-lab` — Python 3.9+ stdlib for session policy, scoring, retention,
   reporting and WAV metrology; `gh` for `wait-pr`, `ffmpeg` for other audio.
   Browser capture needs Node.js 18+, `playwright` or `playwright-core` and a
   compatible browser. `Pillow` and `numpy` enable contact sheets and are
   required for `diff`, `run` and `session verify` (including blank-frame checks).
-  See the [overnight example](skills/game-lab/SKILL.md#overnight-example-bash).
+  See the [overnight example](skills/sim-lab/SKILL.md#overnight-example-bash).
   Start in a fresh lab; existing ledgers retain standard stopping behavior.
 
 - `sim-factory` — Python 3.9+ stdlib, Git 2.38+ and the `gh` CLI. Workers need permission to
@@ -181,8 +181,8 @@ folders. With Python 3.9+, Git, and Bash:
 python3 -B -m unittest discover -s tests -v
 ```
 
-With the browser prerequisites above, run the synthetic eight-hour game-lab
-replay in seconds: `GAME_LAB_BROWSER=1 python3 -B -m unittest discover -s tests -p test_game_lab_browser.py`.
+With the browser prerequisites above, run the synthetic eight-hour sim-lab
+replay in seconds: `SIM_LAB_BROWSER=1 python3 -B -m unittest discover -s tests -p test_sim_lab_browser.py`.
 It uses real local captures and an injected session clock, not live reviewers.
 
 The suite executes the shipped shell examples in temporary local Git
@@ -210,7 +210,7 @@ modifications. See [`NOTICE`](NOTICE).
 ## License
 
 [MIT](LICENSE) © Matthew Williams covers this repo's own work (`project-room`,
-`adversarial-review`, `sync-repos`, `skills-sync`, `game-lab`, `sim-factory`,
+`adversarial-review`, `sync-repos`, `skills-sync`, `sim-lab`, `sim-factory`,
 `ado-pr-build-monitor`).
 The adapted `plan-exit-review` / `plan-mega-review` are MIT © Garry Tan with
 modifications MIT © Matthew Williams — see each folder's `LICENSE` and

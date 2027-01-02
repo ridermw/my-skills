@@ -29,6 +29,11 @@ All notable changes to the skills in this repo.
   details and sends it only after a person confirms the exact text.
 
 ### Changed
+- **`sim-lab`** is the new name of `game-lab`. The script is `scripts/sim_lab.py` and
+  the default lab folder is `.sim-lab`. Rename an existing `.game-lab` folder; the
+  CLI stops and names it instead of starting an empty lab. The old Playwright
+  variable and cache, the page function `window.__gameLabStep`, and the
+  `sim-factory` names `{game_lab}` and `SIM_FACTORY_GAME_LAB` still work.
 - **`adversarial-review`** — replaced separate mode/rigor choices with one
   optional `low | auto | max` intensity control, defaulting to `auto`. Reviews
   now check exact-target session history before launching reviewers. `low`

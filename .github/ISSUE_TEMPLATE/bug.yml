@@ -23,12 +23,12 @@ body:
       options:
         - ado-pr-build-monitor
         - adversarial-review
-        - game-lab
         - plan-exit-review
         - plan-mega-review
         - project-room
         - project-room-browser
         - sim-factory
+        - sim-lab
         - skills-sync
         - sync-repos
         - repository

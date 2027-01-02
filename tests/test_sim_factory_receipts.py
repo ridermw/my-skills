@@ -7,6 +7,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -120,8 +121,8 @@ class RecordTests(ReceiptFixture):
             "{python}", "-c", "import os, sys; sys.exit('GH_TOKEN' in os.environ)"]}
         self.assertTrue(self.receipt(self.work())["receipt"]["passed"])
 
-    def test_game_lab_is_called_and_not_copied(self):
-        call = ["{python}", "{game_lab}", "--lab-dir", "{evidence}/lab"]
+    def test_sim_lab_is_called_and_not_copied(self):
+        call = ["{python}", "{sim_lab}", "--lab-dir", "{evidence}/lab"]
         self.config["checks"][2] = {"name": "acceptance", "kind": "acceptance",
                                     "command": [*call, "init", "--target", "index.html"]}
         result = self.receipt(self.work())
@@ -130,6 +131,17 @@ class RecordTests(ReceiptFixture):
         self.config["checks"][2]["command"] = [*call, "audio", "absent.wav"]
         self.assertFalse(self.receipt(self.work(5, repo=self.two, owner="worker-b"), repo=self.two)
                          ["receipt"]["passed"])
+
+    def test_old_sim_lab_names_still_work_and_new_names_win(self):
+        works, fails = self.root / "works.py", self.root / "fails.py"
+        works.write_text("")
+        fails.write_text("raise SystemExit(1)")
+        self.config["checks"][2] = {"name": "acceptance", "kind": "acceptance", "command": ["{python}", "{game_lab}"]}
+        with mock.patch.dict(os.environ, {"SIM_FACTORY_GAME_LAB": str(works)}):
+            self.assertTrue(self.receipt(self.work())["receipt"]["passed"])
+            with mock.patch.dict(os.environ, {"SIM_FACTORY_SIM_LAB": str(fails)}):
+                self.assertFalse(self.receipt(self.work(5, repo=self.two, owner="worker-b"), repo=self.two)
+                                 ["receipt"]["passed"])
 
     def test_worker_that_lost_its_claim_during_the_checks_cannot_record(self):
         held = self.work()
