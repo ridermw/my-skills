@@ -262,7 +262,8 @@ class CommandTests(ReceiptFixture):
                     code = receipts._execute([name], cwd, self.root / "log", 60)
                 self.assertEqual((code, (self.root / "log").read_text()), (0, "commit\n"))
 
-    def test_command_that_is_absent_does_not_start(self):
+    def test_command_that_is_not_on_the_path_does_not_start(self):
+        self.script(self.one / "absent-tool", "")  # A name without a folder never selects a file in the commit.
         code, log = self.run_command(["absent-tool"])
         self.assertEqual(code, 127)
         self.assertIn("cannot start", log)
@@ -276,15 +277,14 @@ class CommandTests(ReceiptFixture):
         code, log = self.run_command(["npm", "ci"])
         self.assertEqual(code, 0, log)
 
-    def check_children(self, seconds, **changes):
-        """Run a script whose Python process starts one more process. Return the exit code of the script."""
-        self.tool(self.PARENT)
+    def check_children(self, start, seconds, **changes):
+        """Run a check that starts one more process. Return the exit code of the check."""
         child, beat, other_beat = self.root / "child.py", self.root / "beat", self.root / "other-beat"
         child.write_text(self.CHILD)
         other = subprocess.Popen([sys.executable, str(child), str(other_beat)])
         self.addCleanup(other.wait)
         self.addCleanup(other.kill)
-        code, log = self.run_command(["tool", str(seconds), str(child), str(beat)], **changes)
+        code, log = self.run_command([*start, str(seconds), str(child), str(beat)], **changes)
         size = beat.stat().st_size if beat.exists() else 0
         self.assertGreater(size, 0, log)
         time.sleep(0.5)
@@ -293,10 +293,13 @@ class CommandTests(ReceiptFixture):
         return code
 
     def test_children_stop_when_the_check_ends(self):
-        self.assertEqual(self.check_children(0), 0)
+        parent = self.root / "parent.py"
+        parent.write_text(self.PARENT)
+        self.assertEqual(self.check_children(["{python}", str(parent)], 0), 0)
 
     def test_children_stop_at_the_time_limit(self):
-        self.assertIsNone(self.check_children(60, timeoutSeconds=5))
+        self.tool(self.PARENT)
+        self.assertIsNone(self.check_children(["tool"], 60, timeoutSeconds=5))
 
 
 class BaseConfigTests(ReceiptFixture):
@@ -469,7 +472,8 @@ class ValidityTests(ReceiptFixture):
         self.assertEqual(self.codes(held), ["outside_paths"])
 
     def test_unusual_file_name_is_not_changed_before_the_path_check(self):
-        held = self.work(files={" src/m4/a.ts": "one\n", "src/m4/tab\tname": "", "src/m4/\u00e9.ts": ""})
+        tab = {} if os.name == "nt" else {"src/m4/tab\tname": ""}  # Windows does not permit this name.
+        held = self.work(files={" src/m4/a.ts": "one\n", "src/m4/\u00e9.ts": "", **tab})
         self.assertEqual(self.receipt(held)["receipt"]["outsidePaths"], [" src/m4/a.ts"])
 
     def test_commit_that_changes_during_the_checks_is_refused(self):

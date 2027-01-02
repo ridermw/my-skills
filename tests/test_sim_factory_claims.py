@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -54,6 +55,13 @@ class ClaimTests(ClaimFixture):
         self.assertEqual(held["revision"], queue.revision(issue(4)))
         self.assertEqual(held["paths"], ["src/m4/"])
         self.assertTrue(held["token"].startswith("1-"))
+
+    def test_record_has_the_same_bytes_on_each_system(self):
+        self.claim()
+        content = subprocess.run(["git", "show", self.config["claimRef"] + ":" + claims.LEDGER_FILE], cwd=self.remote,
+                                 check=True, capture_output=True).stdout
+        self.assertNotIn(b"\r", content)
+        self.assertEqual(json.loads(content), self.store().read().data)
 
     def test_claim_changes_no_branch_index_or_file_in_the_clone(self):
         before = self.git(self.one, "for-each-ref"), self.git(self.one, "status", "--porcelain")
@@ -381,12 +389,14 @@ class ClaimCommandTests(ClaimFixture):
         self.git(self.one, "remote", "set-url", "origin", "https://github.example.com/example/service.git")
         self.assertIn("local", self.run_cli("claim", "4", "--owner", "a", "--apply", code=1))
 
+    @unittest.skipIf(os.name == "nt", "a Windows file name cannot contain a colon")
     def test_ssh_address_is_not_local_when_a_folder_has_the_same_name(self):
         address = "git@github.example.com:example/service.git"
         (self.one / address).mkdir(parents=True)
         self.git(self.one, "remote", "set-url", "origin", address)
         self.assertIn("local", self.run_cli("claim", "4", "--owner", "a", "--apply", code=1))
 
+    @unittest.skipIf(os.name == "nt", "a Windows file name cannot contain a colon")
     def test_local_path_can_contain_a_colon_after_a_slash(self):
         path = self.root / "a:b.git"
         self.git(self.root, "clone", "-q", "--bare", str(self.remote), str(path))
