@@ -21,7 +21,7 @@ you. `--config FILE` uses only that file. In these two cases, no command can wri
 | `remote` | `origin` | Git remote of the project |
 | `claimRef` | `refs/sim-factory/claims` | Ref that holds claims, receipts and reviews. It can also be a branch, such as `refs/heads/coordination/claims` |
 | `branchPrefix` | `sim-factory/` | Start of each work branch name |
-| `leaseMinutes` | `60` | Time until a claim expires |
+| `leaseMinutes` | `60` | Time until a claim expires. `init` writes a larger value if the checks need it |
 | `clockSkewSeconds` | `120` | Largest accepted difference from the server clock. A take-over waits two times this value after the expiry |
 | `paused` | `false` | `true` stops new claims |
 | `dependencyRule` | `merged` | `merged`: a pull request merged the prerequisite to `base`. `completed`: the issue is closed as completed |
@@ -80,7 +80,9 @@ A check is a list of arguments. The tool does not use a shell. Exit code 0 is a 
 - Checks run in order, in a temporary checkout of the combined result. If a `setup` check fails, the
   tool does not run the others.
 - A check also fails if it does not finish in `timeoutSeconds` (default 1800) or changes a tracked file.
-- All checks together must finish before the claim expires. Increase `leaseMinutes` if necessary.
+- All checks together must finish before the claim expires. `doctor` reports a fault if the sum of the time limits
+  is not less than `leaseMinutes`. Each `--combine-with` branch runs the checks one more time. `doctor` does not
+  include these runs.
 - `{python}` is the current Python. `{evidence}` is a local folder for output files.
 
 ### Optional: sim-lab

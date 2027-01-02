@@ -50,6 +50,10 @@ class FactoryError(Exception):
     """An error that the operator must correct."""
 
 
+def time_limit(check: dict[str, Any]) -> int:
+    return check.get("timeoutSeconds", 1800)
+
+
 def parse_time(value: str) -> datetime:
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
@@ -146,7 +150,7 @@ def check_config(raw: dict[str, Any]) -> dict[str, Any]:
                 f"checks: {item['name']}: kind must be a simple word")
         require(strings(item.get("command")) and bool(item["command"]),
                 f"checks: {item['name']}: command must be a list of arguments")
-        timeout = item.get("timeoutSeconds", 1800)
+        timeout = time_limit(item)
         require(type(timeout) is int and timeout > 0, f"checks: {item['name']}: timeoutSeconds is not valid")
     absent = sorted(set(config["requiredKinds"]) - {item["kind"] for item in config["checks"]})
     require(not absent, f"requiredKinds: no check has kind {', '.join(absent)}")
