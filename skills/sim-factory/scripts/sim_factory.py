@@ -8,11 +8,14 @@ import contextlib
 from datetime import datetime, timezone
 import getpass
 import json
+import os
 from pathlib import Path
 import platform
 import secrets
 import shlex
+import shutil
 import sys
+import tempfile
 from typing import Any
 
 import factory_benchmark as benchmark
@@ -22,6 +25,7 @@ import factory_git as git
 import factory_github as github
 import factory_improve as improve
 import factory_learn as learn
+import factory_project as project
 import factory_receipt as receipts
 import factory_review as reviews
 from factory_queue import FactoryError, check_config, decide, format_time, load_json, revision
@@ -58,12 +62,16 @@ class Context:
         self.config, self.config_commit = check_config(load_json(self.config_file)), None
         self.queue = getattr(args, "queue", None)
         self.reader = github.GitHub(self.config)
-        local = git.is_local_remote(self.repo, self.config["remote"])
+        local = self.local = git.is_local_remote(self.repo, self.config["remote"])
         writes = getattr(args, "apply", False)
         if self.queue and writes and not local:
             raise FactoryError("--queue and --apply work only with a local remote. A file cannot prove "
                                "approval for a real repository.")
-        needs_github = hasattr(args, "queue") and not self.queue
+        if args.cmd == "setup":  # A person runs it before the config is on the base branch.
+            github.check_remote(self.repo, self.config)
+            self.reader.check_account(self.now())
+            return
+        needs_github = (hasattr(args, "queue") and not self.queue) or args.cmd == "sync"
         if args.cmd != "doctor" and (needs_github or (writes and not local)):
             github.check_remote(self.repo, self.config)
             skew = self.reader.check_account(self.now())["skew"]
@@ -152,8 +160,13 @@ def cmd_select(ctx: Context) -> int:
     return EXIT_OK if result["selected"] else EXIT_REFUSED
 
 
-def show_claim(ctx: Context, held: dict[str, Any]) -> int:
-    show({"applied": ctx.args.apply, "claim": held})
+def show_claim(ctx: Context, held: dict[str, Any], role: str | None = None) -> int:
+    """`role` is the new place of the card. The claim is complete before this, so a fault here is only a report."""
+    result = {"applied": ctx.args.apply, "claim": held}
+    if role and ctx.config["project"] and not ctx.local:
+        cards = project.Project(ctx.reader, ctx.config)
+        result["project"] = cards.report(held["issue"], role) if ctx.args.apply else {"planned": cards.names[role]}
+    show(result)
     return EXIT_OK
 
 
@@ -162,7 +175,7 @@ def cmd_claim(ctx: Context) -> int:
     expected = args.revision or revision(claims.find_issue(ctx.read_queue(), args.issue))
     return show_claim(ctx, claims.claim(
         ctx.store, ctx.read_queue, ctx.config, args.issue, revision=expected, owner=args.owner, now=ctx.now,
-        capabilities=args.capability, take_over=args.take_over, apply=args.apply))
+        capabilities=args.capability, take_over=args.take_over, apply=args.apply), "inProgress")
 
 
 def cmd_checkpoint(ctx: Context) -> int:
@@ -175,7 +188,8 @@ def cmd_checkpoint(ctx: Context) -> int:
 def cmd_release(ctx: Context) -> int:
     args = ctx.args
     return show_claim(ctx, claims.release(ctx.store, args.issue, owner=args.owner, token=args.token,
-                                          outcome=args.outcome, now=ctx.now, apply=args.apply))
+                                          outcome=args.outcome, now=ctx.now, apply=args.apply),
+                      "inReview" if args.outcome == "review" else "ready")
 
 
 def cmd_status(ctx: Context) -> int:
@@ -315,6 +329,51 @@ def cmd_init(ctx: Context) -> int:
     return EXIT_OK
 
 
+def cmd_setup(ctx: Context) -> int:
+    args, raw = ctx.args, load_json(ctx.config_file)
+    if args.project is not None:
+        ctx.config = check_config({**raw, "project": {**(raw.get("project") or {}), "number": args.project}})
+
+    def save(number: int) -> None:
+        found = raw.get("project") or {}
+        if found.get("number") != number:
+            raw["project"] = {**found, "number": number}
+            new = None
+            try:
+                with tempfile.NamedTemporaryFile("w", dir=ctx.config_file.parent, prefix=".config-", delete=False,
+                                                 encoding="utf-8") as output:
+                    new = output.name
+                    output.write(json.dumps(raw, indent=2) + "\n")
+                shutil.copymode(ctx.config_file, new)
+                os.replace(new, ctx.config_file)
+            except OSError as exc:
+                with contextlib.suppress(OSError):
+                    if new:
+                        os.unlink(new)
+                raise FactoryError(f"The project has number {number}, but {ctx.config_file} could not be saved: {exc}. "
+                                   f"Correct this, then run setup --project {number}") from exc
+
+    result = project.Project(ctx.reader, ctx.config).setup(title=args.title, apply=args.apply, save=save)
+    after = ["Commit the config to the base branch, so that each worker uses this project.",
+             "Run sync --add-issues to see which open issues are not in the project."] if args.apply \
+        else ["Run setup again with --apply to add these parts."]
+    show({**result, "config": str(ctx.config_file), "next": after})
+    return EXIT_OK
+
+
+def cmd_sync(ctx: Context) -> int:
+    if not ctx.config["project"] or not ctx.config["project"]["number"]:
+        raise FactoryError(f"The config on branch {ctx.config['base']} has no project. Run setup, then commit "
+                           "the config")
+    result = project.Project(ctx.reader, ctx.config).sync(
+        ctx.store.read().data["claims"], ctx.read_queue(), now=ctx.now(), add_issues=ctx.args.add_issues,
+        apply=ctx.args.apply)
+    show(result)
+    failed = any(str(row.get(name, "")).startswith("not changed") for row in [*result["cards"], *result["added"]]
+                 for name in ("card", "issueStatus"))
+    return EXIT_ERROR if failed else EXIT_OK
+
+
 def cmd_doctor(ctx: Context) -> int:
     results = []
 
@@ -345,15 +404,18 @@ def cmd_doctor(ctx: Context) -> int:
                         ". Local receipts do not need Actions."})
     check("claims", lambda: f"{len(ctx.store.read().data['claims'])} claims in {ctx.config['claimRef']}")
     check("checks", lambda: receipts.require_checks(ctx.config))
-    show({"ok": all(r["ok"] for r in results), "checks": results})
-    return EXIT_OK if all(r["ok"] for r in results) else EXIT_REFUSED
+    if signed_in and ctx.config["project"]:
+        results.extend(project.Project(ctx.reader, ctx.config).inspect())
+    good = all(r["ok"] is not False for r in results)  # None means that this login could not check it.
+    show({"ok": good, "checks": results})
+    return EXIT_OK if good else EXIT_REFUSED
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sim-factory", description="Select, claim, check and review approved issues. "
         "Without --apply, no command writes to the remote. Only receipt --apply and review --rerun "
-        "run the configured checks. No command merges, deploys or changes settings.")
+        "run the configured checks. No command merges, deploys or changes repository settings.")
     parser.add_argument("--config", help=f"Config file (default: {CONFIG_NAME} in the project)")
     parser.add_argument("--repo-dir", default=".", help="Clone of the project (default: current directory)")
     commands = parser.add_subparsers(dest="cmd", required=True)
@@ -434,6 +496,12 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--" + name)
     sub.add_argument("--related", type=int, help="Issue number in the upstream project")
     sub.add_argument("--send", metavar="DIGEST", help="Send this draft after a person read and confirmed it")
+    sub = add("setup", cmd_setup, "Add the labels and an optional GitHub Project with columns and views",
+              writes=True, queue=False)
+    sub.add_argument("--title", help="Name of a new project (default: the repository name)")
+    sub.add_argument("--project", type=int, metavar="NUMBER", help="Use this existing project. Its content stays")
+    sub = add("sync", cmd_sync, "Make the project cards agree with the claims", writes=True, queue=False)
+    sub.add_argument("--add-issues", action="store_true", help="Also add each open issue that is not in the project")
     add("doctor", cmd_doctor, "Test the config, host, account and permissions", queue=False)
     add("status", cmd_status, "Show all claims", queue=False)
     return parser

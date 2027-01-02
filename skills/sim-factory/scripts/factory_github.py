@@ -96,9 +96,9 @@ def read_login(host: str) -> str:
 
 
 class QueryError(FactoryError):
-    def __init__(self, message: str, details: list[str]):
+    def __init__(self, message: str, details: list[str], kinds: set[str] | None = None):
         super().__init__(message)
-        self.details = details
+        self.details, self.kinds = details, kinds or set()
 
 
 class GitHub:
@@ -116,18 +116,27 @@ class GitHub:
         date = re.search(r"^date: (.*)$", head, re.M | re.I)
         return date[1] if date else None, json.loads(body)
 
-    def _query(self, query: str, **variables: Any) -> dict[str, Any]:
-        text = json.dumps({"query": query, "variables": {"owner": self.owner, "name": self.name, **variables}})
+    def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        text = json.dumps({"query": query, "variables": variables})
         result = self.run(["api", "--hostname", self.config["host"], "graphql", "--input", "-"], text)
         try:
             answer = json.loads(result.stdout)
         except ValueError:
             answer = {}
-        if result.returncode or answer.get("errors") or not (answer.get("data") or {}).get("repository"):
-            details = [str(e.get("message", "")) for e in answer.get("errors") or []]
-            detail = "; ".join(details) or result.stderr.strip() or "the repository is not visible to this account"
-            raise QueryError(f"Cannot read {self.config['repo']} on {self.config['host']}: {detail[-500:]}", details)
-        return answer["data"]["repository"]
+        if result.returncode or answer.get("errors") or not answer.get("data"):
+            errors = answer.get("errors") or []
+            details = [str(e.get("message", "")) for e in errors]
+            detail = "; ".join(details) or result.stderr.strip() or "no answer"
+            raise QueryError(f"{self.config['host']} refused a request for {self.config['repo']}: {detail[-500:]}",
+                             details, {str(e.get("type")) for e in errors})
+        return answer["data"]
+
+    def _query(self, query: str, **variables: Any) -> dict[str, Any]:
+        found = self.graphql(query, {"owner": self.owner, "name": self.name, **variables}).get("repository")
+        if not found:
+            raise QueryError(f"Cannot read {self.config['repo']} on {self.config['host']}: "
+                             "the repository is not visible to this account", [])
+        return found
 
     def check_account(self, now: datetime) -> dict[str, Any]:
         """Check the login and the clock before any other request."""
