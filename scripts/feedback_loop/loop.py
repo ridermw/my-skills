@@ -180,13 +180,18 @@ def same_problem(left: Item, right: Item) -> bool:
             or report.similar(left.words, right.words) >= SIMILAR)
 
 
+def is_covered(item: Item, approval: datetime, state: State) -> bool:
+    """Tell if a fix merged after the approval. GitHub times have no fractions, so equal times also count."""
+    return any(item.number in fix.reports and fix.merged >= approval for fix in state.fixes)
+
+
 def decide(item: Item, approval: datetime | None, state: State, config: dict[str, Any]) -> Decision:
     """Only approved text can be in verification, because a fix does not cover text that changed after the merge."""
     if BLOCKED in item.labels:
         status = BLOCKED
     elif approval is None:
         status = PROPOSED
-    elif any(item.number in fix.reports and fix.merged > approval for fix in state.fixes):
+    elif is_covered(item, approval, state):
         status = VERIFYING
     elif VERIFYING in item.labels and state.fixes_since and state.fixes_since > approval:
         status = VERIFYING  # The fix can be older than the pull requests that this run read.
@@ -325,6 +330,21 @@ def reconcile(api: Api, config: dict[str, Any], skills: set[str], state: State, 
     if approval:
         state.approved.add(number)
     return found
+
+
+def check_closed(api: Api, config: dict[str, Any], state: State, number: int) -> None:
+    """Record a closed report if an approver approved its current text and a fix covers it. Write nothing."""
+    item = state.items[number]
+    comments, more = api.pages(f"issues/{number}/comments", COMMENT_PAGES)
+    approval = None if more else approved_at(api, item, comments, config)
+    # Read the text again after all other checks, because its author can still edit it.
+    fresh = api.get(f"issues/{number}")
+    if more or not fresh or report.revision(number, fresh["title"], fresh.get("body")) != report.revision(
+            number, item.title, item.body):
+        raise LoopError(f"#{number} could not be checked")
+    blocked = BLOCKED in {label["name"] for label in fresh["labels"]}  # This label withdraws an approval.
+    if approval and not blocked and is_covered(item, approval, state):
+        state.approved.add(number)
 
 
 def triage(api: Api, config: dict[str, Any], skills: set[str], number: int, urgent: bool = False) -> None:
