@@ -207,7 +207,8 @@ class CommandTests(ReceiptFixture):
     # Write to a file until someone stops this process.
     CHILD = ("import sys, time\nfor _ in range(400):\n    open(sys.argv[1], 'a').write('x')\n    time.sleep(0.05)\n")
     PARENT = ("import pathlib, subprocess, sys, time\nsubprocess.Popen([sys.executable, *sys.argv[2:4]])\n"
-              "while not pathlib.Path(sys.argv[3]).exists():\n    time.sleep(0.05)\ntime.sleep(float(sys.argv[1]))\n")
+              "beat = pathlib.Path(sys.argv[3])\nwhile not (beat.exists() and beat.stat().st_size):\n    time.sleep(0.05)\n"
+              "time.sleep(float(sys.argv[1]))\n")
 
     def script(self, path, program):
         """Write a script that gives its arguments to a Python program, as npm does for Node.js."""
@@ -254,13 +255,13 @@ class CommandTests(ReceiptFixture):
         """The same file in the working folder can have changes that are not in the commit."""
         for name in ("tools/check", "./check"):
             with self.subTest(name):
-                self.script(self.one / name, "print('commit')")
+                self.script(self.one / name, "import sys; print('commit', *sys.argv[1:])")
                 commit = self.commit(self.one, {})
                 code = self.one / (name + "-code.py")
                 code.write_text("print('not in the commit')")
                 with receipts.checkout(self.one, commit) as cwd:
-                    code = receipts._execute([name], cwd, self.root / "log", 60)
-                self.assertEqual((code, (self.root / "log").read_text()), (0, "commit\n"))
+                    code = receipts._execute([name, "a & b"], cwd, self.root / "log", 60)
+                self.assertEqual((code, (self.root / "log").read_text()), (0, "commit a & b\n"))
 
     def test_command_that_is_not_on_the_path_does_not_start(self):
         self.script(self.one / "absent-tool", "")  # A name without a folder never selects a file in the commit.

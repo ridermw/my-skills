@@ -54,6 +54,11 @@ All notable changes to the skills in this repo.
   fallback when a reviewer supports `high` but not `xhigh`.
 
 ### Fixed
+- **`sim-factory`** on Windows — a check can start a script on the PATH, such as
+  `npm`. When a check ends or passes its time limit, its child processes stop too.
+  The claim record has the same bytes on each system, so `learn` can read a record
+  that a Windows computer wrote. A Windows runner tests `select`, `claim`,
+  `checkpoint`, `receipt` and `review`.
 - **`ado-pr-build-monitor`** — every poll now refreshes PR revisions and current
   required policy/run associations, with a freshness confirmation before a
   terminal build report. An old successful run cannot certify a new push or
