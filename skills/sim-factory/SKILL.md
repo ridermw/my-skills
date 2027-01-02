@@ -153,8 +153,9 @@ record their work and release it.
   token variables, but it is not a sandbox.
 - Full logs stay on the computer that ran the checks. The receipt keeps a hash and the size.
 - **Windows:** the tests run `select`, `claim`, `checkpoint`, `receipt` and `review` on a GitHub Windows runner with
-  a local Git server and synthetic issues. This is not proof for a Dev Box. `doctor`, `learn`, `benchmark`, `improve`,
-  `feedback` and reads from GitHub are not tested on Windows. See [the Windows rules](reference.md#checks-on-windows).
+  a local Git server and synthetic issues. This is not proof for a Dev Box. No regular Windows test covers `doctor`,
+  `learn`, `benchmark`, `improve`, `feedback` or reads from GitHub. A `benchmark` that passes its time limit can leave
+  child processes on Windows. See [the Windows rules](reference.md#checks-on-windows).
 - In a public repository, claims, receipts and review reports are public.
 
 ## Improve the tool
