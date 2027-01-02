@@ -84,7 +84,7 @@ class CommandTests(unittest.TestCase):
         for path, expected in (("tests/fixtures/feedback/report.md", "missing"), ("tests/skill_scenarios.json", "missing"),
                                ("tests/helpers/feedback_fixture.py", "missing"),
                                ("tests/browser/canvas.test.mjs", "`tests/browser/canvas.test.mjs`"),
-                               ("tests/test_game_lab.py::GameLab::test_x", "`tests/test_game_lab.py`")):
+                               ("tests/test_sim_lab.py::SimLab::test_x", "`tests/test_sim_lab.py`")):
             with self.subTest(path=path):
                 self.hub.issues.clear()
                 self.hub.pulls.clear()

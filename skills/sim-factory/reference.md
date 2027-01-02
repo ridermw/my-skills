@@ -83,15 +83,17 @@ A check is a list of arguments. The tool does not use a shell. Exit code 0 is a 
 - All checks together must finish before the claim expires. Increase `leaseMinutes` if necessary.
 - `{python}` is the current Python. `{evidence}` is a local folder for output files.
 
-### Optional: game-lab
+### Optional: sim-lab
 
-[`game-lab`](../game-lab/) can evaluate a browser game. Install it next to `sim-factory`, or set
-`SIM_FACTORY_GAME_LAB` to the path of `game_lab.py`. Add this check:
+[`sim-lab`](../sim-lab/) can evaluate a browser game. Install it next to `sim-factory`, or set
+`SIM_FACTORY_SIM_LAB` to the path of `sim_lab.py`. Add this check:
 
 ```json
-{ "name": "play", "kind": "play", "command": ["{python}", "{game_lab}", "--lab-dir", "{evidence}/lab",
-  "run", "check", "--config", "game-lab.json", "--skip-tests"] }
+{ "name": "play", "kind": "play", "command": ["{python}", "{sim_lab}", "--lab-dir", "{evidence}/lab",
+  "run", "check", "--config", "sim-lab.json", "--skip-tests"] }
 ```
+
+The old names `{game_lab}` and `SIM_FACTORY_GAME_LAB` still work.
 
 ## Claim store
 

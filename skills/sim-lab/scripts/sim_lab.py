@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""game-lab: deterministic verification, diff, audio, ledger, pruning, and packaging CLI."""
+"""sim-lab: deterministic verification, diff, audio, ledger, pruning, and packaging CLI."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 CAPTURE_MJS = SCRIPT_DIR / "capture.mjs"
-DEFAULT_LAB_DIR = ".game-lab"
+DEFAULT_LAB_DIR = ".sim-lab"
 ROUND_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -43,7 +43,7 @@ def resolve_round_dir(lab_dir: Path, round_name: str, *, allow_best: bool = Fals
         raise ValueError(f"Round path {round_name!r} escapes {rounds_root}.")
     best_resolved = (rounds_root / "best").resolve()
     if not allow_best and (round_name == "best" or target == best_resolved):
-        raise ValueError("Round name 'best' is reserved; use 'game-lab keep <round>' to promote.")
+        raise ValueError("Round name 'best' is reserved; use 'sim-lab keep <round>' to promote.")
     return target
 
 
@@ -336,7 +336,7 @@ def analyze_audio_file(media_path: Path) -> dict[str, Any]:
             ffmpeg = shutil.which("ffmpeg")
             if not ffmpeg:
                 raise RuntimeError("ffmpeg is required to decode non-WAV media files")
-            fd, tmp_name = tempfile.mkstemp(suffix=".wav", prefix="gamelab-audio-")
+            fd, tmp_name = tempfile.mkstemp(suffix=".wav", prefix="simlab-audio-")
             os.close(fd)
             tmp_wav = Path(tmp_name)
             res = subprocess.run(
@@ -617,7 +617,7 @@ def prune_lab(lab_dir: Path, keep_last: int = 2, *, preserve=()) -> dict[str, An
     }
 
 
-def pack_showcase(lab_dir: Path, out_dir: Path, title: str = "Game Lab Showcase", *, report=None,
+def pack_showcase(lab_dir: Path, out_dir: Path, title: str = "Sim Lab Showcase", *, report=None,
                   report_html="") -> dict[str, Any]:
     from lab_report import reviewer_label
 
@@ -625,7 +625,7 @@ def pack_showcase(lab_dir: Path, out_dir: Path, title: str = "Game Lab Showcase"
     baseline_dir = rounds_dir / ((report["baseline"] or "baseline") if report else "baseline")
     best_dir = rounds_dir / ((report["integrated"] or "best") if report else "best")
     if not report and not best_dir.is_dir():
-        raise FileNotFoundError(f"No best round promoted yet ({best_dir}). Run `game-lab keep <round>` first.")
+        raise FileNotFoundError(f"No best round promoted yet ({best_dir}). Run `sim-lab keep <round>` first.")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     pairs: list[tuple[str, str, str]] = []
@@ -962,7 +962,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     cfg_path = Path(args.config) if args.config else lab_dir / "config.json"
     cfg = load_json(cfg_path)
     if cfg is None:
-        raise FileNotFoundError(f"Config not found: {cfg_path}. Run `game-lab init` first.")
+        raise FileNotFoundError(f"Config not found: {cfg_path}. Run `sim-lab init` first.")
 
     summary = run_gate(args, cfg, (lab_dir / "rounds").resolve() / "best")
     print(json.dumps(summary, indent=2))
@@ -1064,11 +1064,11 @@ sessions = load_session_module()
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="game-lab", description="Standard: bounded V1 rounds. Use session start in a fresh lab for overnight or budgeted campaigns.")
-    p.add_argument("--lab-dir", default=DEFAULT_LAB_DIR, help="Lab working directory (default: .game-lab)")
+    p = argparse.ArgumentParser(prog="sim-lab", description="Standard: bounded V1 rounds. Use session start in a fresh lab for overnight or budgeted campaigns.")
+    p.add_argument("--lab-dir", default=DEFAULT_LAB_DIR, help="Lab working directory (default: .sim-lab)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sp = sub.add_parser("init", help="Create .game-lab/config.json")
+    sp = sub.add_parser("init", help="Create .sim-lab/config.json")
     sp.add_argument("--target", default="", help="Path to HTML file or http(s) URL")
     sp.add_argument("--test-cmd", default="npm test", help="Unit test command")
     sp.set_defaults(func=cmd_init)
@@ -1124,7 +1124,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("pack", help="Build offline Start.html showcase and SHA256SUMS.txt")
     sp.add_argument("--out", default="", help="Output showcase directory")
-    sp.add_argument("--title", default="Game Lab Showcase", help="Showcase page title")
+    sp.add_argument("--title", default="Sim Lab Showcase", help="Showcase page title")
     sp.set_defaults(func=cmd_pack)
 
     sp = sub.add_parser("wait-pr", help="Event-driven PR wait via gh event listen")
@@ -1143,7 +1143,7 @@ def main(argv: list[str] | None = None, *, clock=None) -> int:
         module = sys.modules.get(__name__) or SimpleNamespace(**globals())
         return sessions.dispatch(args, module, clock or (lambda: datetime.now(timezone.utc)))
     except Exception as exc:
-        sys.stderr.write(f"game-lab error: {exc}\n")
+        sys.stderr.write(f"sim-lab error: {exc}\n")
         return 1
 
 

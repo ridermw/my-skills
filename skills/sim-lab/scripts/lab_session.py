@@ -1,4 +1,4 @@
-"""Opt-in game-lab CLI and persistent campaign state. Standard labs keep their V1 ledger."""
+"""Opt-in sim-lab CLI and persistent campaign state. Standard labs keep their V1 ledger."""
 
 from __future__ import annotations
 
@@ -65,6 +65,18 @@ def add_commands(sub):
         cmd.add_argument("round")
         if action != "select":
             cmd.add_argument("--reason", required=True)
+
+
+def refuse_old_lab(lab):
+    """The skill was named game-lab. Do not start an empty lab while the old folder holds the evidence."""
+    def in_use(folder):
+        return (any((folder / name).exists() for name in ("config.json", "ledger.json", "session.json"))
+                or any((folder / "rounds").glob("*")))
+
+    old = Path(*(".game-lab" if part == ".sim-lab" else part for part in lab.parts))
+    if old != lab and in_use(old) and not in_use(lab):
+        raise ValueError(f"{old} holds an existing lab and {lab} does not. "
+                         f"Rename {old} to {lab}, or use --lab-dir {old}")
 
 
 @contextmanager
@@ -570,6 +582,8 @@ def dispatch(args, gl, clock):
                 raise ValueError("Write diff output outside session evidence")
         if not lab.exists():
             return args.func(args)
+    else:
+        refuse_old_lab(lab)
     with locked(lab):
         if any(p.is_symlink() for p in (path, lab / "rounds", lab / "ledger.json")):
             raise ValueError("Unsafe lab symlink")

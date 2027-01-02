@@ -14,9 +14,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "skills/game-lab/scripts"
+SCRIPTS = Path(__file__).resolve().parents[1] / "skills/sim-lab/scripts"
 sys.path.insert(0, str(SCRIPTS))
-import game_lab as gl
+import sim_lab as gl
 
 REVIEWERS = {"GPT-5.4": "input", "Claude Opus 4.6": "sheet", "Gemini 3.1 Pro": "timing"}
 
@@ -483,7 +483,7 @@ class Sessions(unittest.TestCase):
         self.keep("bad", error="gate")
 
     def test_imported_cli_can_run_without_module_registration(self):
-        spec = importlib.util.spec_from_file_location("standalone_game_lab", SCRIPTS / "game_lab.py")
+        spec = importlib.util.spec_from_file_location("standalone_sim_lab", SCRIPTS / "sim_lab.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         with contextlib.redirect_stdout(io.StringIO()):

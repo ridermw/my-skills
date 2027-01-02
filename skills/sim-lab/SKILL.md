@@ -1,9 +1,9 @@
 ---
-name: game-lab
+name: sim-lab
 description: Use when iterating on browser games or web exports, comparing gameplay and visual candidates, measuring Playwright frame times or audio, evaluating council plateaus, or running overnight or budgeted improvement campaigns.
 ---
 
-# game-lab
+# sim-lab
 
 The CLI measures and advises; the calling agent explores, builds, evaluates and integrates. **User scope, absolute caps, launcher limits and explicit stop instructions always win.**
 
@@ -24,16 +24,20 @@ At each boundary, rank remaining opportunities by player impact, risk and availa
 ## Prerequisites & invocation
 
 - **Core policy, reporting and WAV:** Python 3.9+ standard library. Copy the entire skill folder. `wait-pr` also requires `gh`.
-- **Browser capture (`capture`, `run`):** Node.js 18+ and `playwright` or `playwright-core` (resolved from `GAME_LAB_PLAYWRIGHT_PATH`, active repo `node_modules`, or `~/.cache/game-lab/node_modules`).
+- **Browser capture (`capture`, `run`):** Node.js 18+ and `playwright` or `playwright-core` (resolved from `SIM_LAB_PLAYWRIGHT_PATH`, active repo `node_modules`, or `~/.cache/sim-lab/node_modules`).
 - **`run`, `session verify`, `diff` and contact sheets:** Python `Pillow` and `numpy`; gates fail closed without image validation.
 - **Non-WAV audio (`audio` on `.mp4`/`.webm`/`.mp3`):** `ffmpeg`.
+
+### Projects that used `game-lab`
+
+`sim-lab` is the new name of `game-lab`. Rename `.game-lab` to `.sim-lab` in the project and in its `.gitignore`. The CLI stops if it finds evidence only in the old folder; `--lab-dir .game-lab` continues to use that folder. Do not rename it while an open session has its build or artifact inside `.game-lab`, because the session stores those paths; finish that session with `--lab-dir` first. These old names still work when the new ones are absent: `GAME_LAB_PLAYWRIGHT_PATH` and `~/.cache/game-lab`. Pages can still look for `window.__gameLabStep`.
 
 ## Overnight example (Bash)
 
 Run in the game repository, in stages. Start with a fresh ignored lab; never reset an existing session. This example assumes a standalone `dist/index.html`, `npm test` covering controls and **real** council JSON files supplied at each review. For multi-file exports set `"buildRoot": "dist"` in `config.json` before starting and snapshot the entire directory instead. Use standard capture for URLs; session verification needs local build bytes.
 
 ```bash
-lab() { python3 "$HOME/.copilot/skills/game-lab/scripts/game_lab.py" --lab-dir .game-lab/night "$@"; }
+lab() { python3 "$HOME/.copilot/skills/sim-lab/scripts/sim_lab.py" --lab-dir .sim-lab/night "$@"; }
 review() { lab score "$1" --scores "$(cat "$1.scores.json")" --evidence "$(cat "$1.refs.json")"; }
 integrate() {
   mkdir -p snapshots && test ! -e "snapshots/$1.html" &&
@@ -99,18 +103,18 @@ For handoff, update `session note` as issues change. A fresh agent starts with `
 
 | Command | Purpose |
 |---|---|
-| `game-lab init [--target FILE_OR_URL] [--test-cmd CMD]` | Create `.game-lab/config.json` with default shots and performance thresholds. |
-| `game-lab capture <round> [--target ...] [--strict-webgl2]` | Launch headless Chrome/Chromium via Playwright, run declarative `shots`, record `timing.json` (`median`/`p95`/`p99`/`late`), save JPEGs (`q=85`, `<=1280px`), and stitch `contact-sheet.jpg`. |
-| `game-lab diff <before_dir> <after_dir> [--out DIR]` | Compute per-shot MAE, RMSE, PSNR, dark/void %, clipped %, mean luma delta; write amplified-diff images and `diff-sheet.jpg` + `diff.json`. |
-| `game-lab audio <file>` | Decode `.wav`/`.mp4`/`.webm`/`.mp3` into RMS/peak dBFS, clipping count, silence %, and transient onset cadence JSON. Always discloses `"method": "decoded_waveform_not_ear"`. |
-| `game-lab run <round> [--config PATH]` | Full gate: `testCommand` → `capture` (enforcing timing, zero console/page errors, optional strict WebGL 2) → `diff` vs. `best`. Exits non-zero on failure. |
-| `game-lab score <round> --scores JSON` | Append council scores to `.game-lab/ledger.json`, compute median delta, and return `continue`, `stop_plateau`, or `stop_max_rounds`. |
-| `game-lab keep <round>` | Promote `<round>` to `best` in `.game-lab/ledger.json` and update `.game-lab/rounds/best`. |
-| `game-lab prune [--keep-last 2]` | Delete superseded round folders (always preserving `baseline`, `best`, and the latest N rounds) plus stray `.png`/`.mp4`/`.webm` files; print MB freed. |
-| `game-lab pack [--out DIR]` | Generate a self-contained dark-mode `Start.html` showcase (before/after split slider, council scores, timing table) + `SHA256SUMS.txt`. |
-| `game-lab wait-pr <pr> [--timeout 30m]` | Event-driven PR review/state wait via `gh event listen` instead of `sleep` polling loops. |
+| `sim-lab init [--target FILE_OR_URL] [--test-cmd CMD]` | Create `.sim-lab/config.json` with default shots and performance thresholds. |
+| `sim-lab capture <round> [--target ...] [--strict-webgl2]` | Launch headless Chrome/Chromium via Playwright, run declarative `shots`, record `timing.json` (`median`/`p95`/`p99`/`late`), save JPEGs (`q=85`, `<=1280px`), and stitch `contact-sheet.jpg`. |
+| `sim-lab diff <before_dir> <after_dir> [--out DIR]` | Compute per-shot MAE, RMSE, PSNR, dark/void %, clipped %, mean luma delta; write amplified-diff images and `diff-sheet.jpg` + `diff.json`. |
+| `sim-lab audio <file>` | Decode `.wav`/`.mp4`/`.webm`/`.mp3` into RMS/peak dBFS, clipping count, silence %, and transient onset cadence JSON. Always discloses `"method": "decoded_waveform_not_ear"`. |
+| `sim-lab run <round> [--config PATH]` | Full gate: `testCommand` → `capture` (enforcing timing, zero console/page errors, optional strict WebGL 2) → `diff` vs. `best`. Exits non-zero on failure. |
+| `sim-lab score <round> --scores JSON` | Append council scores to `.sim-lab/ledger.json`, compute median delta, and return `continue`, `stop_plateau`, or `stop_max_rounds`. |
+| `sim-lab keep <round>` | Promote `<round>` to `best` in `.sim-lab/ledger.json` and update `.sim-lab/rounds/best`. |
+| `sim-lab prune [--keep-last 2]` | Delete superseded round folders (always preserving `baseline`, `best`, and the latest N rounds) plus stray `.png`/`.mp4`/`.webm` files; print MB freed. |
+| `sim-lab pack [--out DIR]` | Generate a self-contained dark-mode `Start.html` showcase (before/after split slider, council scores, timing table) + `SHA256SUMS.txt`. |
+| `sim-lab wait-pr <pr> [--timeout 30m]` | Event-driven PR review/state wait via `gh event listen` instead of `sleep` polling loops. |
 
-## Config schema (`.game-lab/config.json`)
+## Config schema (`.sim-lab/config.json`)
 
 ```json
 {

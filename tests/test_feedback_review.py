@@ -16,9 +16,9 @@ from scripts.feedback_loop import loop, report, review  # noqa: E402
 from scripts.feedback_loop.github_api import Api  # noqa: E402
 
 EXAMPLE = (ROOT / "tests/fixtures/feedback/report.md").read_text()
-SKILLS = {"sync-repos", "game-lab", "repository"}
+SKILLS = {"sync-repos", "sim-lab", "repository"}
 TESTS = {"tests/test_sync.py"}
-OTHER = (EXAMPLE.replace("sync-repos", "game-lab")
+OTHER = (EXAMPLE.replace("sync-repos", "sim-lab")
          .replace("The summary reports a repository as advanced, but its branch did not move.",
                   "Capture stops with a timeout when the browser window opens slowly.")
          .replace("The summary reports the repository as skipped.", "Capture waits for the window."))
@@ -63,7 +63,7 @@ class RankingTests(ReviewCase):
         self.review()
         self.assertEqual([row[:5] for row in self.rows("Top candidates")], [
             ["1", f"#{first}, #{second}", "sync-repos", "2", "Wrong result"],
-            ["2", f"#{severe}", "game-lab", "1", "Blocks the work"],
+            ["2", f"#{severe}", "sim-lab", "1", "Blocks the work"],
         ])
 
     def test_severity_breaks_a_tie(self):
@@ -90,7 +90,7 @@ class RankingTests(ReviewCase):
 
     def test_an_explicit_link_groups_reports_with_different_words(self):
         first = self.hub.issue(EXAMPLE, "one")
-        body = OTHER.replace("game-lab", "sync-repos").replace("_No response_", f"#{first}")
+        body = OTHER.replace("sim-lab", "sync-repos").replace("_No response_", f"#{first}")
         self.hub.issue(body, "two", "Other words")
         self.review()
         self.assertEqual(self.rows("Top candidates")[0][3], "2")
@@ -103,7 +103,7 @@ class RankingTests(ReviewCase):
 
 
     def test_a_visitor_cannot_hide_a_report_with_a_link_to_an_approved_item(self):
-        approved = self.hub.issue(OTHER.replace("game-lab", "sync-repos"), "one", "Capture stops")
+        approved = self.hub.issue(OTHER.replace("sim-lab", "sync-repos"), "one", "Capture stops")
         self.approve(approved)
         hidden = self.hub.issue(EXAMPLE, "two")
         self.hub.issue(EXAMPLE.replace("_No response_", f"#{approved}"), "attacker")
@@ -116,7 +116,7 @@ class RankingTests(ReviewCase):
             with self.subTest(status=status):
                 self.hub = FakeGitHub()
                 victim = self.hub.issue(EXAMPLE, "victim")
-                own = self.hub.issue(OTHER.replace("game-lab", "sync-repos"), "attacker", "Capture stops", labels=[status])
+                own = self.hub.issue(OTHER.replace("sim-lab", "sync-repos"), "attacker", "Capture stops", labels=[status])
                 self.approve(own)
                 self.hub.pull(f"Report: #{own}")
                 self.hub.issues[own]["body"] = self.hub.issues[own]["body"].replace("_No response_", f"#{victim}")
@@ -153,7 +153,7 @@ class TrackingIssueTests(ReviewCase):
 
     def test_repeated_reviews_reach_each_approved_item(self):
         for index in range(130):
-            number = self.hub.issue(OTHER + str(index), OWNER, labels=["status:approved", "skill:game-lab", "skill-feedback"])
+            number = self.hub.issue(OTHER + str(index), OWNER, labels=["status:approved", "skill:sim-lab", "skill-feedback"])
             self.approve(number)
         self.hub.issues[1]["body"] += "changed"
         for _ in range(40):

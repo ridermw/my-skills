@@ -15,7 +15,7 @@ from scripts.feedback_loop import loop, report  # noqa: E402
 from scripts.feedback_loop.github_api import Api, ApiError  # noqa: E402
 
 EXAMPLE = (ROOT / "tests/fixtures/feedback/report.md").read_text()
-SKILLS = {"sync-repos", "game-lab", "repository"}
+SKILLS = {"sync-repos", "sim-lab", "repository"}
 STATES = {"status:proposed", "status:approved", "status:verifying", "status:blocked"}
 
 
@@ -76,9 +76,9 @@ class IntakeTests(TriageCase):
     def test_labels_from_people_are_kept_and_a_changed_skill_is_replaced(self):
         number = self.hub.issue(EXAMPLE, labels=["help wanted"])
         self.triage(number)
-        self.hub.issues[number]["body"] = EXAMPLE.replace("sync-repos", "game-lab")
+        self.hub.issues[number]["body"] = EXAMPLE.replace("sync-repos", "sim-lab")
         self.triage(number)
-        self.assertEqual(self.hub.names(number), {"help wanted", "skill:game-lab", "skill-feedback", "status:proposed"})
+        self.assertEqual(self.hub.names(number), {"help wanted", "skill:sim-lab", "skill-feedback", "status:proposed"})
 
     def test_pull_requests_closed_and_absent_issues_are_ignored(self):
         self.hub.issue(EXAMPLE, number=1, pull_request={"url": "x"})
@@ -90,7 +90,7 @@ class IntakeTests(TriageCase):
     def test_likely_duplicates_are_listed_by_number_for_the_same_skill_only(self):
         for _ in range(4):
             self.hub.issue(EXAMPLE, "someone", "The summary reports a wrong repository")
-        self.hub.issue(EXAMPLE.replace("sync-repos", "game-lab"), "someone", number=50)
+        self.hub.issue(EXAMPLE.replace("sync-repos", "sim-lab"), "someone", number=50)
         self.hub.issue(EXAMPLE.replace("The summary reports a repository as advanced, but its branch did not move.",
                                        "Install instructions fail with Python 3.8 because dataclass slots are absent.")
                        .replace("The summary reports the repository as skipped.", "Installation finishes."),
@@ -259,8 +259,8 @@ class ApprovalTests(TriageCase):
         self.assert_state(number, "status:verifying")
 
     def test_a_withdrawn_approval_is_removed_before_other_labels(self):
-        number = self.hub.issue(EXAMPLE, labels=["possible-duplicate", "skill:game-lab", "status:approved"])
-        self.hub.failing_labels = {"possible-duplicate", "skill:game-lab"}
+        number = self.hub.issue(EXAMPLE, labels=["possible-duplicate", "skill:sim-lab", "status:approved"])
+        self.hub.failing_labels = {"possible-duplicate", "skill:sim-lab"}
         with self.assertRaises(ApiError):
             self.triage(number)
         self.assertNotIn("status:approved", self.hub.names(number))

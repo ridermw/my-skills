@@ -1,4 +1,4 @@
-"""Opt-in offline CLI replay: GAME_LAB_BROWSER=1 with the skill's browser prerequisites."""
+"""Opt-in offline CLI replay: SIM_LAB_BROWSER=1 with the skill's browser prerequisites."""
 
 from __future__ import annotations
 
@@ -13,12 +13,25 @@ import tempfile
 import unittest
 
 
-@unittest.skipUnless(os.getenv("GAME_LAB_BROWSER") == "1", "opt-in Playwright integration")
+@unittest.skipUnless(os.getenv("SIM_LAB_BROWSER") == "1", "opt-in Playwright integration")
 class OvernightReplay(unittest.TestCase):
+    def test_page_that_looks_for_the_old_step_function_opens_its_lab_mode(self):
+        script = Path(__file__).resolve().parents[1] / "skills/sim-lab/scripts/sim_lab.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "play.html").write_text("""<!doctype html><body>Play<script>
+                for (const name of ['__simLabStep', '__gameLabStep'])
+                    if (!(name in window)) throw new Error(name + ' is absent');
+                if (window.__gameLabStep !== window.__simLabStep) throw new Error('two clocks');
+                </script>""")
+            proc = subprocess.run([sys.executable, "-B", str(script), "capture", "check", "--target", "play.html"],
+                                  cwd=tmp, text=True, capture_output=True, timeout=90)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["pageErrors"], [])
+
     def test_eight_hours_in_fresh_cli_processes(self):
-        scripts = Path(__file__).resolve().parents[1] / "skills/game-lab/scripts"
-        if os.getenv("GAME_LAB_REPLAY_OUT"):
-            root = Path(os.environ["GAME_LAB_REPLAY_OUT"]).resolve()
+        scripts = Path(__file__).resolve().parents[1] / "skills/sim-lab/scripts"
+        if os.getenv("SIM_LAB_REPLAY_OUT"):
+            root = Path(os.environ["SIM_LAB_REPLAY_OUT"]).resolve()
             root.mkdir()
         else:
             tmp = tempfile.TemporaryDirectory()
@@ -26,15 +39,15 @@ class OvernightReplay(unittest.TestCase):
             root = Path(tmp.name)
         start = datetime(2027, 1, 1, 23, tzinfo=timezone(timedelta(hours=-8)))
         play = root / "play.html"
-        lab = root / ".game-lab"
+        lab = root / ".sim-lab"
         models = {"Gameplay": "GPT-5.4", "Art direction": "Claude Opus 4.6", "Engineering": "Gemini 3.1 Pro"}
         reviewers = [f"{role} ({model})" for role, model in models.items()]
 
         def cli(minutes, *args, code=0):
             stamp = (start + timedelta(minutes=minutes)).isoformat()
             runner = ("import sys; from datetime import datetime; sys.path.insert(0, sys.argv[1]); "
-                      "import game_lab; now = datetime.fromisoformat(sys.argv[2]); "
-                      "sys.exit(game_lab.main(sys.argv[3:], clock=lambda: now))")
+                      "import sim_lab; now = datetime.fromisoformat(sys.argv[2]); "
+                      "sys.exit(sim_lab.main(sys.argv[3:], clock=lambda: now))")
             proc = subprocess.run([sys.executable, "-B", "-c", runner, str(scripts), stamp, *args],
                                   cwd=root, text=True, capture_output=True, timeout=90)
             self.assertEqual(proc.returncode, code, (args, proc.stderr, proc.stdout))

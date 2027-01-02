@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Deterministic Playwright capture, frame-time profiler, and strict WebGL 2 gate.
- * Resolves playwright / playwright-core from GAME_LAB_PLAYWRIGHT_PATH, CWD node_modules,
- * or ~/.cache/game-lab/node_modules so game repos need no extra dependencies.
+ * Resolves playwright / playwright-core from SIM_LAB_PLAYWRIGHT_PATH, CWD node_modules,
+ * or ~/.cache/sim-lab/node_modules so game repos need no extra dependencies.
+ * The skill was named game-lab. The old variable and the old cache still work when the new ones are absent.
  */
 
 import fs from 'node:fs/promises';
@@ -13,16 +14,18 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
 function loadPlaywright() {
-  if (process.env.GAME_LAB_PLAYWRIGHT_PATH) {
-    const direct = path.resolve(process.env.GAME_LAB_PLAYWRIGHT_PATH);
+  const variable = ['SIM_LAB_PLAYWRIGHT_PATH', 'GAME_LAB_PLAYWRIGHT_PATH'].find((name) => process.env[name]);
+  if (variable) {
+    const direct = path.resolve(process.env[variable]);
     if (!existsSync(direct)) {
-      throw new Error(`GAME_LAB_PLAYWRIGHT_PATH does not exist: ${direct}`);
+      throw new Error(`${variable} does not exist: ${direct}`);
     }
     const req = createRequire(import.meta.url);
     return req(direct);
   }
   const searchRoots = [
     process.cwd(),
+    path.join(os.homedir(), '.cache', 'sim-lab'),
     path.join(os.homedir(), '.cache', 'game-lab'),
     path.dirname(new URL(import.meta.url).pathname),
   ];
@@ -37,7 +40,7 @@ function loadPlaywright() {
     }
   }
   throw new Error(
-    'Could not load playwright or playwright-core. Install playwright-core in ~/.cache/game-lab or set GAME_LAB_PLAYWRIGHT_PATH.'
+    'Could not load playwright or playwright-core. Install playwright-core in ~/.cache/sim-lab or set SIM_LAB_PLAYWRIGHT_PATH.'
   );
 }
 
@@ -141,8 +144,8 @@ async function stepFramesAllFrames(page, frames, dt, fixedStepMs, pageErrors) {
         try {
           const errs = await frame.evaluate(
             async (stepDt) => {
-              if (typeof window.__gameLabStep === 'function') {
-                return await window.__gameLabStep(1, stepDt);
+              if (typeof window.__simLabStep === 'function') {
+                return await window.__simLabStep(1, stepDt);
               }
               return [];
             },
@@ -395,7 +398,7 @@ async function main() {
               }
             };
 
-            window.__gameLabStep = async (frames, dt) => {
+            window.__simLabStep = async (frames, dt) => {
               const step = dt || fixedStepMs;
               const stepErrors = [];
               for (let i = 0; i < frames; i++) {
@@ -419,7 +422,9 @@ async function main() {
               }
               return stepErrors;
             };
-            window.__gameLabRealtime = () => {
+            // Games built before the rename from game-lab open their lab mode only if this name exists.
+            window.__gameLabStep = window.__simLabStep;
+            window.__simLabRealtime = () => {
               if (mode === 'realtime') return;
               realtimePerfOffset = virtualNow - origPerfNow();
               realtimeDateOffset = baseEpoch + Math.floor(virtualNow) - origDateNow();
@@ -480,7 +485,7 @@ async function main() {
         const origGetExts = proto.getSupportedExtensions;
         const origFbTex2D = proto.framebufferTexture2D;
         const origFbTexLayer = proto.framebufferTextureLayer;
-        const report = (window.__gameLabWebgl2 = { masked: 0, targets: 0, floatTargets: 0, draws: 0 });
+        const report = (window.__simLabWebgl2 = { masked: 0, targets: 0, floatTargets: 0, draws: 0 });
         const formats = new WeakMap();
         // Per-context map of framebuffer -> (attachment -> texture) and refcount of active color attachments per texture
         const fboAttachments = new WeakMap();
@@ -693,7 +698,7 @@ async function main() {
       for (const frame of page.frames()) {
         try {
           await frame.evaluate(() => {
-            if (typeof window.__gameLabRealtime === 'function') window.__gameLabRealtime();
+            if (typeof window.__simLabRealtime === 'function') window.__simLabRealtime();
           });
         } catch {
           // ignore detached/cross-origin frame
@@ -820,7 +825,7 @@ async function main() {
     let webgl2Stats = null;
     for (const frame of page.frames()) {
       try {
-        const r = await frame.evaluate(() => window.__gameLabWebgl2 || null);
+        const r = await frame.evaluate(() => window.__simLabWebgl2 || null);
         if (!r) continue;
         if (!webgl2Stats) {
           webgl2Stats = { masked: 0, targets: 0, floatTargets: 0, draws: 0, framesReporting: 0 };
@@ -864,6 +869,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  process.stderr.write(`game-lab capture error: ${err?.stack || err}\n`);
+  process.stderr.write(`sim-lab capture error: ${err?.stack || err}\n`);
   process.exit(1);
 });
