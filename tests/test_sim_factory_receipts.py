@@ -22,6 +22,7 @@ from test_sim_factory_claims import ClaimFixture
 import factory_claims as claims
 import factory_queue as queue
 import factory_receipt as receipts
+import factory_windows as windows
 import sim_factory
 
 
@@ -236,16 +237,26 @@ class CommandTests(ReceiptFixture):
 
     def test_script_on_the_path_starts_and_gets_exact_arguments(self):
         self.tool(self.PRINT)
-        arguments = ["ci", "one two", "a&b", "a & b", "^1.0", "(x|y)", "<z>", "--k=v,w;x", "C:\\dir\\", "C:\\a b\\", "", "*"]
+        arguments = ["ci", "one two", "a&b", "a & b", "^1.0", "(x|y)", "<z>", "--k=v,w;x", "C:\\dir\\", "C:\\a b", "", "*"]
         code, log = self.run_command(["tool", *arguments])
         self.assertEqual(code, 0, log)
         self.assertEqual(json.loads(log), arguments)
 
-    @unittest.skipUnless(os.name == "nt", "only Windows gives the arguments of a script to a shell")
+    def test_path_folder_can_have_quotes_on_windows(self):
+        folder = self.root / "tools with space"
+        folder.mkdir()
+        (folder / "tool.cmd").write_text("")
+        self.assertEqual(windows.find_program("tool", self.one, f'"{folder}"'), str(folder / "tool.cmd"))
+
     def test_argument_that_windows_would_change_does_not_start(self):
+        """A script that reads %1 and a script that gives %* to a program need a different last backslash."""
         self.tool(self.PRINT)
-        for text in ("%PATH%", 'a" & echo injected & "', "!PATH!", "one\ntwo"):
+        for text in ("%PATH%", 'a" & echo injected & "', "!PATH!", "one\ntwo", "one two\\"):
             with self.subTest(text):
+                with self.assertRaisesRegex(OSError, "Windows would change"):
+                    windows.command_line("tool.cmd", [text])
+                if os.name != "nt":
+                    continue
                 code = receipts._execute(["tool", text], self.one, self.root / "log", 60)
                 log = (self.root / "log").read_text()
                 self.assertEqual(code, 127, log)

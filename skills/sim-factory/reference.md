@@ -89,8 +89,10 @@ A check is a list of arguments. The tool does not use a shell. Exit code 0 is a 
   example, `npm` starts `npm.cmd`. A name with a folder, such as `tools/check`, selects a file in the temporary checkout.
   The tool does not use the current folder or `PATHEXT`. The receipt keeps the configured command.
 - Windows always starts a `.bat` or `.cmd` file through `cmd.exe`. The tool puts its arguments in quotes, so that
-  `cmd.exe` does not run them. Quotes do not protect `"`, `%`, `!` or a line break. A script with such an argument does
-  not start, and the check has exit code 127. Programs accept all characters.
+  `cmd.exe` does not run them. Quotes do not protect `"`, `%`, `!` or a line break. In an argument
+  that needs quotes, such as `C:\my files\`, they also change the meaning of a `\` at the end. `C:\files\` needs no
+  quotes and is correct. A script with an argument that Windows would change does not start, and the check has exit code
+  127. Programs accept all characters.
 - When a check ends or passes its time limit, the tool stops each process in the job object of the check. A process that
   a Windows service starts for the check, such as a scheduled task, is not in this job and continues.
 

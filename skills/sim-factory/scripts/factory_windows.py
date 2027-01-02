@@ -25,7 +25,8 @@ STOP_SECONDS = 30
 def find_program(name: str, cwd: Path, search: str) -> str | None:
     """Find the file for a command name. Popen looks for .exe only, and not in `cwd` for a relative path."""
     endings = ("",) if name.lower().endswith(PROGRAMS) else PROGRAMS
-    folders = [str(cwd)] if os.path.dirname(name) else filter(os.path.isabs, search.split(os.pathsep))
+    listed = [folder.strip('"') for folder in search.split(os.pathsep)]  # Windows permits quotes in the PATH.
+    folders = [str(cwd)] if os.path.dirname(name) else filter(os.path.isabs, listed)
     for folder in folders:
         for ending in endings:
             path = os.path.normpath(os.path.join(folder, name + ending))
@@ -39,13 +40,12 @@ def command_line(program: str, arguments: list[str]) -> str:
         return subprocess.list2cmdline([program, *arguments])
 
     def quote(part: str) -> str:
-        if re.search(r'["%!\r\n]', part):
-            raise OSError(f"Windows would change {part!r}, because {os.path.basename(program)} is a script. "
-                          'Do not use ", %, ! or a line break')
         if re.fullmatch(r"[\w./\\:@+-]+", part, re.ASCII):
             return part
-        ending = part[len(part.rstrip("\\")):]  # A program reads \" as a quote, so write these two times.
-        return f'"{part}{ending}"'
+        if re.search(r'["%!\r\n]|\\$', part):  # Scripts and programs do not agree about \ before a quote.
+            raise OSError(f"Windows would change {part!r}, because {os.path.basename(program)} is a script. "
+                          'Do not use ", %, !, a line break, or \\ at the end of a part that needs quotes')
+        return f'"{part}"'
     return " ".join(map(quote, [program, *arguments]))
 
 
