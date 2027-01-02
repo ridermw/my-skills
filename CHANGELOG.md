@@ -18,6 +18,12 @@ All notable changes to the skills in this repo.
   replaced worker cannot write. `receipt` runs the configured commands on the
   commit merged with its base. `review` reports ready or lists the blockers.
   A person merges. Two example projects run the full path offline.
+- **`sim-factory` project board** — `setup` adds the labels and an optional GitHub
+  Project with the columns Backlog, Todo, In Progress, In Review and Done, and the
+  views Board, Milestones, Needs you and Done. It shows its plan first, and it never
+  changes content of a person. `claim` and `release` move the card. `sync` corrects
+  the cards from the claims, which stay the only record of ownership. `doctor` tests
+  the permission, the columns and the views. See `skills/sim-factory/project.md`.
 - **`sim-factory` improvement loop** — `learn` proposes a few ideas from repeated
   failures, with evidence and a hypothesis. `benchmark` runs fixed scenarios, which
   include the past faults, and a held-out group with new values for each run.

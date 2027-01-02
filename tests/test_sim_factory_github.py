@@ -213,12 +213,13 @@ class ReadOnlyTests(unittest.TestCase):
             else:
                 self.assertEqual(args[args.index("--method") + 1], "GET")
 
-    def test_no_command_merges_deploys_or_changes_settings(self):
+    def test_no_command_merges_deploys_or_changes_repository_settings(self):
         commands = next(a for a in sim_factory.build_parser()._actions if a.dest == "cmd").choices
         self.assertEqual(sorted(commands), [
             "benchmark", "checkpoint", "claim", "doctor", "feedback", "improve", "init", "learn", "receipt",
-            "record-review", "reject-idea", "release", "review", "select", "status"])
-        source = "\n".join(p.read_text() for p in SCRIPTS.glob("*.py"))
+            "record-review", "reject-idea", "release", "review", "select", "setup", "status", "sync"])
+        # test_sim_factory_project.py has the list of changes that factory_project.py can make.
+        source = "\n".join(p.read_text() for p in SCRIPTS.glob("*.py") if p.name != "factory_project.py")
         self.assertNotRegex(source, r"mutation\s*[({]|\"(POST|PUT|PATCH|DELETE)\"|\"pr\", \"merge\"")
         self.assertEqual(re.findall(r"\[\"push\"", source), ['["push"'])
 

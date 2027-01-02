@@ -28,6 +28,7 @@ you. `--config FILE` uses only that file. In these two cases, no command can wri
 | `undeclaredPaths` | `whole-repo` | `refuse` rejects an issue that does not declare paths |
 | `linkKeyword` | none | For example `Report`. A line `Report: #12` in a pull request then links issue 12 without closing it |
 | `reviewSource` | `recorded` | `recorded` uses `record-review`. `github` needs an approval from a different account |
+| `project` | none | The optional GitHub Project. See [project.md](project.md#config) |
 | `feedback` | off | Upstream reports. See [improving.md](improving.md#send-feedback-to-the-upstream-project) |
 | `requiredKinds` | `[]` | Check kinds that the config must contain, for example `["test", "build"]` |
 | `checks` | `[]` | The evaluator. See below |
@@ -53,6 +54,8 @@ Approval applies to one revision. A revision is a SHA-256 hash of the issue numb
 - **`comment`:** an approver writes a comment that contains only `sim-factory approve REVISION`. An
   edited comment is not valid. Use this rule when other accounts or an automation add labels. `select`
   shows the exact text.
+
+The status of an issue and the column of its card are never an approval. This includes Todo.
 
 To cancel an approval:
 

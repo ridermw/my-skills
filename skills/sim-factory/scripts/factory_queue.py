@@ -42,12 +42,24 @@ DEFAULTS: dict[str, Any] = {
     "checks": [],
     "reviewSource": "recorded",
     "feedback": {"enabled": False, "repo": None, "host": "github.com"},
+    "project": None,
 }
+PROJECT: dict[str, Any] = {
+    "number": None, "owner": None,
+    "statuses": {"backlog": "Backlog", "ready": "Todo", "inProgress": "In Progress", "inReview": "In Review",
+                 "done": "Done"},
+}
+CLOSED_STATUSES = ("done", "not planned", "duplicate")  # GitHub closes an issue that gets one of these.
 REQUIRED = ("schema", "host", "repo", "account", "base", "approvers")
 
 
 class FactoryError(Exception):
     """An error that the operator must correct."""
+
+
+def status_key(name: str) -> str:
+    """GitHub compares status names without regard to case and extra spaces."""
+    return " ".join(name.split()).casefold()
 
 
 def parse_time(value: str) -> datetime:
@@ -86,6 +98,12 @@ def check_config(raw: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(feedback, dict) or set(feedback) - set(DEFAULTS["feedback"]):
         raise FactoryError("feedback: unknown field")
     config["feedback"] = feedback = {**DEFAULTS["feedback"], **feedback}
+    project = raw.get("project")
+    if project is not None:
+        names = project.get("statuses", {}) if isinstance(project, dict) else None
+        if not isinstance(names, dict) or set(project) - set(PROJECT) or set(names) - set(PROJECT["statuses"]):
+            raise FactoryError("project: unknown field")
+        config["project"] = project = {**PROJECT, **project, "statuses": {**PROJECT["statuses"], **names}}
 
     def require(condition: bool, message: str) -> None:
         if not condition:
@@ -98,6 +116,17 @@ def check_config(raw: dict[str, Any]) -> dict[str, Any]:
             and (feedback["repo"] is None or bool(REPO_RE.fullmatch(str(feedback["repo"])))),
             "feedback: give enabled, host, and repo as OWNER/NAME")
     require(config["schema"] == 1, "schema: only version 1 is supported")
+    if project is not None:
+        number, owner, names = project["number"], project["owner"], project["statuses"]
+        require(number is None or (type(number) is int and number > 0), "project: number must be 1 or more")
+        require(owner is None or (isinstance(owner, str) and bool(WORD_RE.fullmatch(owner))),
+                "project: owner must be a login")
+        require(all(isinstance(n, str) and n.strip() for n in names.values())
+                and len({status_key(n) for n in names.values()}) == len(names),
+                "project: each status needs its own name")
+        require(not any(status_key(n) in CLOSED_STATUSES for role, n in names.items() if role != "done"),
+                "project: GitHub closes an issue that gets status Done, Not planned or Duplicate. "
+                "Use these names only for done")
     require(isinstance(config["host"], str) and bool(HOST_RE.fullmatch(config["host"])),
             "host: give a host name without a scheme or path")
     require(isinstance(config["repo"], str) and bool(REPO_RE.fullmatch(config["repo"])),
