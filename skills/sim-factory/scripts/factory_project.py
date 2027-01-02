@@ -144,7 +144,7 @@ class Project:
             same += [p for p in page["nodes"] if p and status_key(p["title"]) == status_key(title)]
             more, after = page["pageInfo"]["hasNextPage"], page["pageInfo"].get("endCursor")
         mark = README.partition("\n")[0].format(repo=self.repo)
-        mine = [p for p in same if not p["closed"] and (p["readme"] or "").startswith(mark)]
+        mine = [p for p in same if not p["closed"] and (p["readme"] or "").splitlines()[:1] == [mark]]
         if len(mine) == 1:
             return owner["id"], mine[0]["number"]
         if same:
@@ -385,9 +385,8 @@ class Project:
         cards, expired = [], []
         for key, held in sorted(records.items(), key=lambda pair: int(pair[0])):
             number, item = int(key), issues.get(int(key))
-            merged = item and any(p["state"] == "MERGED" and p.get("head") == held["branch"]
-                                  for p in item["pullRequests"])
-            if not item or merged:
+            # A released claim is always finished for the queue, so ask only if its work merged.
+            if not item or queue.is_finished({**held, "state": "active"}, item):
                 continue
             role = {"active": "inProgress", "in_review": "inReview", "released": "ready"}[held["state"]]
             if role == "inProgress" and now >= parse_time(held["expiresAt"]):

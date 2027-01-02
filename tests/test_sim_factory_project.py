@@ -309,6 +309,15 @@ class SetupTests(ProjectFixture):
         self.assertEqual((result["refused"], self.hub.writes), ("project_exists", []))
         self.assertIn("closed", result["message"])
 
+    def test_mark_of_another_repository_is_not_enough(self):
+        """The name of one repository can be the start of another name."""
+        mark = project.README.partition("\n")[0]
+        self.hub.add_project(5, "service", readme=mark.format(repo="example/service.tools"), linked=False)
+        self.assertEqual(self.run_tool("setup", "--apply", code=3)["refused"], "project_exists")
+        self.hub.projects[5]["readme"] = mark.format(repo="example/service") + "\r\nMore"
+        self.run_tool("setup", "--apply")
+        self.assertEqual(self.saved(), {"number": 5})
+
     def test_config_stays_complete_if_it_cannot_be_saved(self):
         before = self.file.read_text()
         other = self.file.with_name(".config.json.new")
@@ -467,6 +476,19 @@ class SyncTests(WorkFixture):
             self.hub.projects[8]["items"] = {4: card} if card else {}
             result = self.sync("--apply", now=later(hours=3))
             self.assertEqual((result["expired"], result["cards"], self.hub.card(4)), ([4], [], card))
+
+    def test_merge_in_another_repository_does_not_finish_the_work(self):
+        branch = self.claimed()["claim"]["branch"]
+        self.hub.projects[8]["items"][4] = "Todo"
+        pull = {"number": 9, "state": "MERGED", "headRefName": branch, "baseRefName": "main",
+                "mergedAt": "2030-01-01T12:00:00Z", "repository": {"nameWithOwner": "example/fork"}}
+        self.hub.issue(4)["closedByPullRequestsReferences"] = nodes(pull)
+        self.sync("--apply")
+        self.assertEqual(self.hub.card(4), "In Progress")
+        self.hub.date = later(hours=3)
+        self.assertEqual(self.sync(now=later(hours=3))["expired"], [4])
+        pull["repository"]["nameWithOwner"] = "example/service"
+        self.assertEqual(self.sync(now=later(hours=3))["expired"], [])
 
     def test_sync_leaves_the_columns_of_a_person_and_finished_work(self):
         self.submitted()
