@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 from datetime import datetime
+import functools
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ import uuid
 
 import factory_claims as claims
 import factory_queue as queue
+import factory_windows as windows
 from factory_claims import Change, ClaimStore, Ledger, Refused
 from factory_git import UNSAFE_ENV, fetch_ref, git, git_exact, has_commit, remote_tip, run_git
 from factory_queue import FactoryError, format_time, reason
@@ -132,9 +134,13 @@ def checkout(repo: Path, commit: str) -> Iterator[Path]:
 def _execute(command: list[str], cwd: Path, log: Path, timeout: int) -> int | None:
     env = {key: value for key, value in os.environ.items() if key not in TOKEN_ENV + UNSAFE_ENV}
     with log.open("wb") as output:
+        streams = {"stdin": subprocess.DEVNULL, "stdout": output, "stderr": subprocess.STDOUT}
         try:
-            process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=output,
-                                       stderr=subprocess.STDOUT, start_new_session=True)
+            if os.name == "nt":
+                process, stop = windows.start(command, cwd, env, **streams)
+            else:
+                process = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True, **streams)
+                stop = functools.partial(os.killpg, process.pid, signal.SIGKILL)
         except OSError as exc:
             output.write(f"cannot start: {exc}\n".encode())
             return 127
@@ -144,10 +150,7 @@ def _execute(command: list[str], cwd: Path, log: Path, timeout: int) -> int | No
             return None
         finally:
             with contextlib.suppress(OSError):
-                if hasattr(os, "killpg"):
-                    os.killpg(process.pid, signal.SIGKILL)  # Also stop servers that the check started.
-                else:
-                    process.kill()
+                stop()  # Also stop servers that the check started.
             process.wait()
 
 

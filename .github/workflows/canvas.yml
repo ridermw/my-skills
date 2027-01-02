@@ -37,3 +37,21 @@ jobs:
         run: npm run test:canvas:browser
       - if: runner.os == 'Linux'
         run: python3 -B -m unittest discover -s tests -v
+
+  sim-factory-windows:
+    name: sim-factory (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select, claim, checkpoint, receipt and review
+        working-directory: tests
+        run: >-
+          python -B -m unittest -v test_sim_factory_queue test_sim_factory_claims test_sim_factory_receipts
+          test_sim_factory_review test_sim_factory_examples
+      - if: ${{ !cancelled() }}
+        run: python -B skills/sim-factory/examples/dry_run.py web-service
+      - if: ${{ !cancelled() }}
+        run: python -B skills/sim-factory/examples/dry_run.py docs-site

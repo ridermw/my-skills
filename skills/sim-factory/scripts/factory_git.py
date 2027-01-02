@@ -21,13 +21,18 @@ def run_git(repo: Path, *args: str, env: dict[str, str] | None = None, data: str
             timeout: int = NETWORK_TIMEOUT) -> subprocess.CompletedProcess:
     full = {key: value for key, value in os.environ.items() if key not in UNSAFE_ENV}
     full.update({"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", **(env or {})})
+    # Use bytes. In text mode, Windows writes \r\n into the shared record, and then no computer can read its size.
+    source = None if data is None else data.encode("utf-8", "replace")
     try:
-        return subprocess.run(["git", "-C", str(repo), *args], env=full, input=data, text=True,
-                              encoding="utf-8", errors="replace", capture_output=True, timeout=timeout)
+        result = subprocess.run(["git", "-C", str(repo), *args], env=full, input=source, capture_output=True,
+                                timeout=timeout)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(args, 124, "", f"git {args[0]} did not finish in {timeout} seconds")
     except FileNotFoundError as exc:
         raise FactoryError("git is not on PATH") from exc
+    out, err = (raw.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+                for raw in (result.stdout, result.stderr))
+    return subprocess.CompletedProcess(result.args, result.returncode, out, err)
 
 
 def git_exact(repo: Path, *args: str, **options: Any) -> str:

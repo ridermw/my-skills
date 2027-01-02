@@ -9,6 +9,10 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
 import unittest
 from unittest import mock
 
@@ -18,6 +22,7 @@ from test_sim_factory_claims import ClaimFixture
 import factory_claims as claims
 import factory_queue as queue
 import factory_receipt as receipts
+import factory_windows as windows
 import sim_factory
 
 
@@ -196,6 +201,119 @@ class RecordTests(ReceiptFixture):
         self.assertFalse(marker.exists())
 
 
+class CommandTests(ReceiptFixture):
+    """Checks start and stop in the same way on each system."""
+
+    PRINT = "import json, sys; print(json.dumps(sys.argv[1:]))"
+    # Write to a file until someone stops this process.
+    CHILD = ("import sys, time\nfor _ in range(400):\n    open(sys.argv[1], 'a').write('x')\n    time.sleep(0.05)\n")
+    PARENT = ("import pathlib, subprocess, sys, time\nsubprocess.Popen([sys.executable, *sys.argv[2:4]])\n"
+              "beat = pathlib.Path(sys.argv[3])\nwhile not (beat.exists() and beat.stat().st_size):\n    time.sleep(0.05)\n"
+              "time.sleep(float(sys.argv[1]))\n")
+
+    def script(self, path, program):
+        """Write a script that gives its arguments to a Python program, as npm does for Node.js."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        code = path.parent / (path.name + "-code.py")
+        code.write_text(program)
+        if os.name == "nt":
+            # Node.js installs npm and npm.cmd together. Windows cannot start the first one.
+            path.write_text("#!/bin/sh\nexit 9\n")
+            path.with_name(path.name + ".cmd").write_text(f'@"{sys.executable}" "%~dp0{code.name}" %*\n')
+        else:
+            path.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$(dirname "$0")/{code.name}" "$@"\n')
+            path.chmod(0o755)
+
+    def tool(self, program):
+        self.script(self.root / "tools with space" / "tool", program)
+        os.environ["PATH"] = os.pathsep.join([str(self.root / "tools with space"), os.environ["PATH"]])
+
+    def run_command(self, command, **changes):
+        self.config["checks"][0] = {"name": "tests", "kind": "test", "command": command, **changes}
+        result = self.receipt(self.work())
+        check = result["receipt"]["checks"][0]
+        self.assertEqual(check["command"], command)
+        return check["exitCode"], (Path(result["evidence"]) / "tests.log").read_text()
+
+    def test_script_on_the_path_starts_and_gets_exact_arguments(self):
+        self.tool(self.PRINT)
+        arguments = ["ci", "one two", "a&b", "a & b", "^1.0", "(x|y)", "<z>", "--k=v,w;x", "C:\\dir\\", "C:\\a b", "", "*"]
+        code, log = self.run_command(["tool", *arguments])
+        self.assertEqual(code, 0, log)
+        self.assertEqual(json.loads(log), arguments)
+
+    def test_path_folder_can_have_quotes_on_windows(self):
+        folder = self.root / "tools with space"
+        folder.mkdir()
+        (folder / "tool.cmd").write_text("")
+        self.assertEqual(windows.find_program("tool", self.one, f'"{folder}"'), str(folder / "tool.cmd"))
+
+    def test_argument_that_windows_would_change_does_not_start(self):
+        """A script that reads %1 and a script that gives %* to a program need a different last backslash."""
+        self.tool(self.PRINT)
+        for text in ("%PATH%", 'a" & echo injected & "', "!PATH!", "one\ntwo", "one two\\"):
+            with self.subTest(text):
+                with self.assertRaisesRegex(OSError, "Windows would change"):
+                    windows.command_line("tool.cmd", [text])
+                if os.name != "nt":
+                    continue
+                code = receipts._execute(["tool", text], self.one, self.root / "log", 60)
+                log = (self.root / "log").read_text()
+                self.assertEqual(code, 127, log)
+                self.assertIn("cannot start", log)
+
+    def test_relative_command_comes_from_the_commit(self):
+        """The same file in the working folder can have changes that are not in the commit."""
+        for name in ("tools/check", "./check"):
+            with self.subTest(name):
+                self.script(self.one / name, "import sys; print('commit', *sys.argv[1:])")
+                commit = self.commit(self.one, {})
+                code = self.one / (name + "-code.py")
+                code.write_text("print('not in the commit')")
+                with receipts.checkout(self.one, commit) as cwd:
+                    code = receipts._execute([name, "a & b"], cwd, self.root / "log", 60)
+                self.assertEqual((code, (self.root / "log").read_text()), (0, "commit a & b\n"))
+
+    def test_command_that_is_not_on_the_path_does_not_start(self):
+        self.script(self.one / "absent-tool", "")  # A name without a folder never selects a file in the commit.
+        code, log = self.run_command(["absent-tool"])
+        self.assertEqual(code, 127)
+        self.assertIn("cannot start", log)
+
+    @unittest.skipUnless(shutil.which("npm"), "npm is not installed")
+    def test_npm_starts(self):
+        package = {"name": "synthetic", "version": "1.0.0"}
+        lock = {**package, "lockfileVersion": 3, "packages": {"": package}}
+        self.commit(self.one, {"package.json": json.dumps(package), "package-lock.json": json.dumps(lock)})
+        self.git(self.one, "push", "-q", "origin", "HEAD:refs/heads/main")
+        code, log = self.run_command(["npm", "ci"])
+        self.assertEqual(code, 0, log)
+
+    def check_children(self, start, seconds, **changes):
+        """Run a check that starts one more process. Return the exit code of the check."""
+        child, beat, other_beat = self.root / "child.py", self.root / "beat", self.root / "other-beat"
+        child.write_text(self.CHILD)
+        other = subprocess.Popen([sys.executable, str(child), str(other_beat)])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        code, log = self.run_command([*start, str(seconds), str(child), str(beat)], **changes)
+        size = beat.stat().st_size if beat.exists() else 0
+        self.assertGreater(size, 0, log)
+        time.sleep(0.5)
+        self.assertEqual(beat.stat().st_size, size, "the child of the check still runs")
+        self.assertIsNone(other.poll(), "a process that the check did not start was stopped")
+        return code
+
+    def test_children_stop_when_the_check_ends(self):
+        parent = self.root / "parent.py"
+        parent.write_text(self.PARENT)
+        self.assertEqual(self.check_children(["{python}", str(parent)], 0), 0)
+
+    def test_children_stop_at_the_time_limit(self):
+        self.tool(self.PARENT)
+        self.assertIsNone(self.check_children(["tool"], 60, timeoutSeconds=5))
+
+
 class BaseConfigTests(ReceiptFixture):
     """A work branch can have an older or a changed copy of the config."""
 
@@ -366,7 +484,8 @@ class ValidityTests(ReceiptFixture):
         self.assertEqual(self.codes(held), ["outside_paths"])
 
     def test_unusual_file_name_is_not_changed_before_the_path_check(self):
-        held = self.work(files={" src/m4/a.ts": "one\n", "src/m4/tab\tname": "", "src/m4/\u00e9.ts": ""})
+        tab = {} if os.name == "nt" else {"src/m4/tab\tname": ""}  # Windows does not permit this name.
+        held = self.work(files={" src/m4/a.ts": "one\n", "src/m4/\u00e9.ts": "", **tab})
         self.assertEqual(self.receipt(held)["receipt"]["outsidePaths"], [" src/m4/a.ts"])
 
     def test_commit_that_changes_during_the_checks_is_refused(self):

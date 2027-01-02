@@ -135,7 +135,7 @@ record their work and release it.
 
 ## Limits
 
-- **Not proven:** several physical machines, a claim on a live GitHub server, heavy load, and Windows.
+- **Not proven:** several physical machines, a claim on a live GitHub server, heavy load, and a Windows Dev Box.
   The tests use real Git pushes from separate processes and clones to a local server. Reads from
   github.com and a GitHub Enterprise Cloud host were tested.
 - The server must accept atomic pushes. github.com and GitHub Enterprise Cloud advertise this function.
@@ -152,6 +152,10 @@ record their work and release it.
 - `receipt --apply` and `review --rerun` run code from the branch on your computer with your user permissions. The tool removes GitHub
   token variables, but it is not a sandbox.
 - Full logs stay on the computer that ran the checks. The receipt keeps a hash and the size.
+- **Windows:** the tests run `select`, `claim`, `checkpoint`, `receipt` and `review` on a GitHub Windows runner with
+  a local Git server and synthetic issues. This is not proof for a Dev Box. No regular Windows test covers `doctor`,
+  `learn`, `benchmark`, `improve`, `feedback` or reads from GitHub. A `benchmark` that passes its time limit can leave
+  child processes on Windows. See [the Windows rules](reference.md#checks-on-windows).
 - In a public repository, claims, receipts and review reports are public.
 
 ## Improve the tool
