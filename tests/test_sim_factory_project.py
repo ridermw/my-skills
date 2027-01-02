@@ -36,7 +36,7 @@ class FakeHub(FakeGh):
         super().__init__(list(issues) or [raw_issue(4)], **options)
         self.scope, self.sync, self.statuses, self.organization = scope, sync, statuses, organization
         self.projects, self.labels, self.status, self.writes, self.broken = {}, ["bug"], {}, [], ()
-        self.deleted, self.before_columns = (), None
+        self.deleted, self.before_columns, self.fault = (), None, "INTERNAL"
 
     def add_project(self, number=8, title="service", *, columns=("Todo", "In Progress", "Done"), views=("View 1",),
                     linked=True, readme="", update=True, closed=False):
@@ -140,7 +140,7 @@ class FakeHub(FakeGh):
     def mutate(self, name, value):
         self.writes.append(name)
         if name in self.broken:
-            return self.fail("Something went wrong", "INTERNAL")
+            return self.fail("Something went wrong", self.fault)
         if name == "linkProjectV2ToRepository" and self.before_columns:
             self.before_columns()
         if name == "createProjectV2":
@@ -435,12 +435,24 @@ class StatusTests(WorkFixture):
         self.assertEqual(self.hub.card(4), "Blocked")
 
     def test_fault_of_the_card_does_not_move_planned_work_through_the_issue_status(self):
+        for card, status in (("Backlog", "Backlog"), ("Blocked", "In progress")):
+            held = self.claimed()
+            self.hub.sync, self.hub.projects[8]["items"][4], self.hub.status[4] = True, card, status
+            with mock.patch.object(project.Project, "_card", side_effect=queue.FactoryError("HTTP 502")):
+                result = self.released(held, "abandon")
+            self.assertIn("502", result["project"]["card"])
+            self.assertEqual((self.hub.card(4), self.hub.status[4]), (card, status))
+
+    def test_refused_change_of_a_known_card_still_changes_the_issue_status(self):
         held = self.claimed()
-        self.hub.sync, self.hub.projects[8]["items"][4], self.hub.status[4] = True, "Backlog", "Backlog"
+        self.hub.broken, self.hub.fault = ("updateProjectV2ItemFieldValue",), "INSUFFICIENT_SCOPES"
+        result = self.released(held, "abandon")
+        self.assertIn("not changed", result["project"]["card"])
+        self.assertEqual(self.hub.status[4], "Todo")
+
+    def test_fault_of_the_card_does_not_stop_the_issue_status_of_a_claim(self):
         with mock.patch.object(project.Project, "_card", side_effect=queue.FactoryError("HTTP 502")):
-            result = self.released(held, "abandon")
-        self.assertIn("502", result["project"]["card"])
-        self.assertEqual((self.hub.card(4), self.hub.status[4]), ("Backlog", "Backlog"))
+            self.assertEqual(self.claimed()["project"]["issueStatus"], "moved")
 
     def test_closed_issue_is_never_opened_by_a_status(self):
         held = self.claimed()
@@ -549,11 +561,43 @@ class SyncTests(WorkFixture):
         self.assertIn("not changed", result["cards"][0]["card"])
         self.assertEqual(self.hub.card(5), "In Progress")
 
+    def test_failed_card_of_a_claim_is_not_added_in_another_column(self):
+        self.claimed()
+        self.hub.projects[8]["items"], self.hub.statuses = {}, False
+        real, calls = project.Project._card, []
+
+        def fails_one_time(cards, number, *rest):
+            calls.append(number)
+            if calls == [4]:
+                raise queue.FactoryError("HTTP 502")
+            return real(cards, number, *rest)
+
+        with mock.patch.object(project.Project, "_card", fails_one_time):
+            result = self.sync("--add-issues", "--apply", code=1)
+        self.assertEqual([a["issue"] for a in result["added"]], [5])
+        self.assertIsNone(self.hub.card(4))
+        self.sync("--apply")
+        self.assertEqual(self.hub.card(4), "In Progress")
+
     def test_failed_sync_has_an_error_code(self):
         self.claimed()
         self.hub.projects[8]["items"][4] = "Todo"
         self.hub.broken = ("updateProjectV2ItemFieldValue",)
         self.assertIn("not changed", self.sync("--apply", code=1)["cards"][0]["card"])
+
+    def test_refused_change_is_a_fault_and_not_a_missing_check(self):
+        self.claimed()
+        self.hub.statuses, self.hub.broken = False, ("updateProjectV2ItemFieldValue",)
+        for fault in ("FORBIDDEN", "INSUFFICIENT_SCOPES"):
+            self.hub.projects[8]["items"][4], self.hub.fault = "Todo", fault
+            self.assertIn("not changed", self.sync("--apply", code=1)["cards"][0]["card"])
+
+    def test_sync_needs_the_project_and_cannot_guess_a_column(self):
+        self.claimed()
+        self.hub.projects[8]["items"][4], self.hub.status[4] = "Blocked", "Todo"
+        self.hub.scope, self.hub.sync, self.hub.writes = False, True, []
+        self.assertIn("gh auth refresh", self.sync("--apply", code=1))
+        self.assertEqual((self.hub.card(4), self.hub.writes), ("Blocked", []))
 
     def test_sync_without_a_project_is_a_clear_error(self):
         self.configure()

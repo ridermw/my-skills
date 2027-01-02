@@ -94,6 +94,7 @@ has no status, the column is Backlog. The exit code is 1 if GitHub refused an up
 | Login | Needs | Effect |
 |---|---|---|
 | The person who runs `setup` | `project` scope, and permission to make labels | Makes the project |
+| The person who runs `sync` | `project` scope and write access to the project | Corrects the cards |
 | A worker with the `project` scope and write access to the project | Nothing more | Moves the card and the issue status |
 | A worker without the scope | Permission to triage issues | Changes the issue status. The card moves only if the sync is on |
 
@@ -126,6 +127,8 @@ has no issue status, so only a login with the `project` scope can move the card.
 - Issue statuses are a preview of GitHub and can change. A host without them uses only the card.
 - The tool checks that an issue is open before it changes the status. If someone closes the issue in the same second,
   the change can open it again.
+- A worker without the `project` scope cannot see the column of a card. If it abandons work, the card can leave your
+  own column, such as Blocked.
 - A card that you remove can come back: a new claim, `sync` for work in progress or in review, and
   `sync --add-issues` add it again.
 - To remove the integration, delete the `project` field from the config. The project stays until you delete it.

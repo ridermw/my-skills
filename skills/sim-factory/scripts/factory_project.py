@@ -24,6 +24,7 @@ LABEL_COLORS = {"approved": "0e8a16", "stop": "d93f0b", "tracking": "c5def5", "p
                 "humanGates": "5319e7"}
 NO_ACCESS = {"INSUFFICIENT_SCOPES", "FORBIDDEN"}
 SYNC = "Sync with issue status"
+TRY_AGAIN = "The claim is correct. Run sync --apply to try the card again."
 README = """sim-factory keeps this board for {repo}.
 
 - A card shows the work. The claims in Git decide who owns it.
@@ -58,6 +59,11 @@ ITEMS_QUERY = """query($login:String!,$project:Int!,$after:String){repositoryOwn
 
 def _word(name: str) -> str:
     return name if name.replace("-", "").isalnum() else f'"{name}"'
+
+
+def _always(now: str | None) -> bool:
+    """A new claim moves its card from each column."""
+    return True
 
 
 class Project:
@@ -292,10 +298,13 @@ class Project:
             return f"left in {now}" if now else "left without a column"
         if not apply:
             return "would move"
-        key = item["id"] if item else self._change("addProjectV2ItemById", "item{id}", projectId=target["id"],
-                                                   contentId=found["issue"])["item"]["id"]
-        self._change("updateProjectV2ItemFieldValue", "clientMutationId", projectId=target["id"], itemId=key,
-                     fieldId=target["field"]["id"], value={"singleSelectOptionId": options[status_key(name)]})
+        try:
+            key = item["id"] if item else self._change("addProjectV2ItemById", "item{id}", projectId=target["id"],
+                                                       contentId=found["issue"])["item"]["id"]
+            self._change("updateProjectV2ItemFieldValue", "clientMutationId", projectId=target["id"], itemId=key,
+                         fieldId=target["field"]["id"], value={"singleSelectOptionId": options[status_key(name)]})
+        except FactoryError as exc:  # The column is known, so this is not the same as a card that nobody could read.
+            return f"not changed: {exc}"
         return "moved"
 
     def _owner_and_card(self, number: int) -> dict[str, Any]:
@@ -305,7 +314,7 @@ class Project:
                      if i and target and i["project"]["id"] == target["id"]), None)
         return {"issue": issue["id"], "projectV2": target, "item": item}
 
-    def move(self, number: int, name: str, *, may_move: Callable[[str | None], bool] = lambda now: True,
+    def move(self, number: int, name: str, *, may_move: Callable[[str | None], bool] = _always,
              apply: bool = True) -> dict[str, Any]:
         """Show the state of the work on the card and on the issue. Report each fault, and never raise one.
 
@@ -329,10 +338,14 @@ class Project:
                 return {**report, "card": "left, because the issue is closed"}
         except FactoryError as exc:
             return self._failed(report, str(exc))
+        unknown = True
         try:
             if self.number is None:
                 raise FactoryError("the config has no project number. Run setup")
             report["card"] = self._card(number, name, may_move, apply)
+            unknown = False
+            if report["card"].startswith("not changed"):
+                report["next"] = TRY_AGAIN
         except QueryError as exc:
             if not exc.kinds & NO_ACCESS:
                 self._failed(report, str(exc))
@@ -349,7 +362,10 @@ class Project:
             report["issueStatus"] = "GitHub has no issue status with this name"
         elif now and status_key(now) == status_key(name):
             report["issueStatus"] = "same"
-        elif report["card"].startswith("not ") and not may_move(now):  # The column of the card is not known.
+        elif unknown and "note" not in report and may_move is not _always:
+            # A fault hides the column, and it can be a column of a person.
+            report["issueStatus"] = "left, because the column of the card is not known"
+        elif "note" in report and not may_move(now):
             report["issueStatus"] = f"left in {now}" if now else "left without a status"
         elif not apply:
             report["issueStatus"] = "would move"
@@ -363,7 +379,7 @@ class Project:
 
     @staticmethod
     def _failed(report: dict[str, Any], why: str) -> dict[str, Any]:
-        report.update(card=f"not changed: {why}", next="The claim is correct. Run sync --apply to try the card again.")
+        report.update(card=f"not changed: {why}", next=TRY_AGAIN)
         return report
 
     def report(self, number: int, role: str) -> dict[str, Any]:
@@ -375,12 +391,13 @@ class Project:
         from_any = repair and role != "ready"
         known = {status_key(self.names[r]) for r in (ROLES if from_any else ("inProgress", "inReview"))}
         if role != "ready" and not repair:
-            return lambda now: True
+            return _always
         return lambda now: (now is None and role != "ready") or (now is not None and status_key(now) in known)
 
     def sync(self, records: dict[str, Any], snapshot: dict[str, Any], *, now: datetime, add_issues: bool,
              apply: bool) -> dict[str, Any]:
-        """Make the cards of open issues agree with the claims."""
+        """Make the cards of open issues agree with the claims. This needs the project, to see each column."""
+        columns = {status_key(o["name"]): o["name"] for o in self.read()["status"]["options"]}
         issues = {i["number"]: i for i in snapshot["issues"] if i["state"] == "OPEN"}
         cards, expired = [], []
         for key, held in sorted(records.items(), key=lambda pair: int(pair[0])):
@@ -396,8 +413,7 @@ class Project:
                                                        may_move=self._rule(role, repair=True))})
         added = []
         if add_issues:
-            columns = {status_key(o["name"]): o["name"] for o in self.read()["status"]["options"]}
-            shown = self._shown() | {c["issue"] for c in cards if c["card"] in ("moved", "would move")}
+            shown = self._shown() | {c["issue"] for c in cards if not c["card"].startswith("left")}
             for number in sorted(set(issues) - shown):
                 added.append({"issue": number, **self._add(number, columns, apply)})
         return {"applied": apply, "cards": cards, "expired": expired, "added": added}
