@@ -277,7 +277,10 @@ class Project:
         try:
             found = self._read(STATUS_QUERY, number=number)["repository"]
             issue, statuses = found["issue"], found["planningStatuses"]["nodes"]
-        except QueryError:  # Issue statuses are a preview, and an older server does not have them.
+        except QueryError as exc:
+            if not any("doesn't exist on type" in text for text in exc.details):
+                raise
+            # Issue statuses are a preview, and an older server does not have them.
             issue, statuses = self._read(ISSUE_QUERY, number=number)["repository"]["issue"], []
         if not issue:
             raise FactoryError(f"#{number} does not exist, or this login cannot see it")
@@ -438,7 +441,10 @@ class Project:
             return {"status": now, "card": f"left, because the project has no column {now or self.names['backlog']}"}
         if not apply:
             return {"status": name}
-        return self.move(number, name)
+        report = self.move(number, name)
+        if "next" in report:
+            report["next"] = "Look at this card, and correct it yourself. sync moves only the cards of claims."
+        return report
 
     # Doctor ---------------------------------------------------------------------------------------------------
 

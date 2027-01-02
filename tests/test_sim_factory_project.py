@@ -89,6 +89,8 @@ class FakeHub(FakeGh):
                 return self.fail("Your token has not been granted the required scopes", "INSUFFICIENT_SCOPES")
         if query.lstrip().startswith("mutation"):
             return self.mutate(re.search(r"\{\s*(\w+)\(", query)[1], values["input"])
+        if "planningStatuses" in query and "statuses" in self.broken:
+            return self.fail("Something went wrong", "INTERNAL")
         if ("planningStatuses" in query or "viewerCanSetStatus" in query) and not self.statuses:
             return self.fail("Field 'planningStatuses' doesn't exist on type 'Repository'", "undefinedField")
         answer = {}
@@ -552,6 +554,20 @@ class SyncTests(WorkFixture):
         self.configure(project={"number": 8, "statuses": {"backlog": "ready", "ready": "Queued"}})
         self.sync("--add-issues", "--apply")
         self.assertEqual(self.hub.card(5), "ready")
+
+    def test_issue_is_not_added_if_its_status_could_not_be_read(self):
+        """With the sync on, a card in Backlog would change the real status."""
+        self.hub.status[5], self.hub.broken = "Todo", ("statuses",)
+        result = self.sync("--add-issues", "--apply", code=1)
+        self.assertIn("not changed", result["added"][0]["card"])
+        self.assertIsNone(self.hub.card(5))
+
+    def test_failed_addition_does_not_speak_about_a_claim(self):
+        self.hub.broken = ("updateProjectV2ItemFieldValue",)
+        row = self.sync("--add-issues", "--apply", code=1)["added"][0]
+        self.assertIn("not changed", row["card"])
+        self.assertNotIn("claim is correct", row["next"])
+        self.assertIn("yourself", row["next"])
 
     def test_issue_that_disappears_does_not_stop_the_other_cards(self):
         self.run_tool("claim", 5, "--owner", "b", "--apply")
