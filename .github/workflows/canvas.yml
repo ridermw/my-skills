@@ -37,3 +37,12 @@ jobs:
         run: npm run test:canvas:browser
       - if: runner.os == 'Linux'
         run: python3 -B -m unittest discover -s tests -v
+      - if: runner.os == 'Windows'
+        name: sim-factory tests
+        run: python -B -m unittest discover -s tests -p "test_sim_factory_*.py" -v
+      - if: runner.os == 'Windows' && !cancelled()
+        name: sim-factory example projects
+        run: |
+          python -B skills/sim-factory/examples/dry_run.py web-service
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B skills/sim-factory/examples/dry_run.py docs-site
